@@ -230,7 +230,7 @@
     (id-cell(row, options.at("should_print_hierarchy"), move_ident: move_ident), pad(left: row-indent(row))[#(ident-prefix(row, move_ident) + name + source-rate-line(row) + description)]) + mid + ([], [], [])
 
     if row.at("Quantities") != "" and options.at("should_print_each_quantity") {
-      let quantites = json.decode(row.at("Quantities"))
+      let quantites = json(bytes(row.at("Quantities")))
       for q in quantites {
         let qname = if q.at(0) == "Unnamed" { "" } else { q.at(0) }
         let f = q.at(2, default: "")

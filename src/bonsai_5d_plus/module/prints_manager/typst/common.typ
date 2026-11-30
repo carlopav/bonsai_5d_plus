@@ -64,7 +64,7 @@
 // A cost item's measurement rows, as (name, value, formula) triples.
 #let row-quantities(row) = {
   let raw = row.at("Quantities", default: "")
-  if raw == "" { () } else { json.decode(raw) }
+  if raw == "" { () } else { json(bytes(raw)) }
 }
 
 // A cost item's quantity: the sum of its rounded measurement rows, so the
