@@ -1,0 +1,276 @@
+"""Cost Item Editor operators against real IFC entities.
+
+Complements test_cost_item_editor.py (mocks, unit-level): here the editor's
+real operators write to and read from a genuine ifcopenshell file, through the
+fake `bonsai.tool` (conftest.fake_tool). The draft (`bonsai5d_cost_editor`) is
+a stand-in built from the add-on's own PropertyGroup (fake_props).
+
+Known bugs are xfail(strict=True) with the reason.
+"""
+
+import pytest
+
+import ifcopenshell.util.cost as cost_util
+
+import bonsai_oracle
+import fingerprint
+import ifc_factory as fx
+from fake_props import make_operator
+
+from bonsai_5d_plus.tool import cost as tc
+from bonsai_5d_plus.module.cost_item_editor import operator as ed_op
+from bonsai_5d_plus.module.prints_manager import operator as prints_op
+
+
+def _load(item):
+    context = fx.editor_context(item.id())
+    assert ed_op._load_cost_item(context, item.id())
+    return context, context.scene.bonsai5d_cost_editor
+
+
+def _components(ed):
+    """Draft components as comparable tuples, order-insensitive: Apply sorts
+    them by category within each markup group, by design."""
+    return sorted(
+        (c.category, c.description, round(c.qty, 6), round(c.unit_price, 4), c.unit,
+         c.apply_markup, c.source_ifc_id, c.long_description)
+        for c in ed.rate_analysis_components
+    )
+
+
+def _analysis(ed):
+    return {
+        "components": _components(ed),
+        "safety": round(ed.rate_analysis_safety_pct, 4),
+        "overhead": round(ed.rate_analysis_overhead_pct, 4),
+        "profit": round(ed.rate_analysis_profit_pct, 4),
+        "rounding": round(ed.rate_analysis_rounding, 4),
+        "unit": ed.rate_analysis_unit,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Rate analysis: apply → load gives the same draft back
+# ---------------------------------------------------------------------------
+
+def _rate_analysis_cases(f, tool, epu):
+    base = fx._labor_and_material(tool, epu)
+    h = fx.unit(f, "h")
+    return {
+        "standard": dict(components=base, safety_pct=3.0, overhead_pct=15.0,
+                         profit_pct=10.0, rounding=-0.07),
+        "no_safety": dict(components=base, safety_pct=0.0, overhead_pct=15.0, profit_pct=10.0),
+        "no_markups": dict(components=base, safety_pct=0.0, overhead_pct=0.0, profit_pct=0.0),
+        "all_inclusive": dict(components=[dict(c, apply_markup=False) for c in base],
+                              safety_pct=2.0, overhead_pct=15.0, profit_pct=10.0),
+        "unmeasured_component": dict(components=base + [
+            {"category": "LABOR", "description": "Helper (to be measured)", "qty": 0.0,
+             "unit_price": 30.0, "unit": h}], overhead_pct=15.0, profit_pct=10.0),
+    }
+
+
+_RA_CASES = ["standard", "no_safety", "no_markups", "all_inclusive", "unmeasured_component"]
+_RA_KNOWN = {
+    "unmeasured_component": (
+        "a component with qty 0 is stored as line total 0 with UnitBasis 0: its unit "
+        "price is not in the file, so it reloads as 0"),
+}
+
+
+def _ra_params():
+    for case in _RA_CASES:
+        marks = [pytest.mark.xfail(strict=True, reason=_RA_KNOWN[case])] if case in _RA_KNOWN else []
+        yield pytest.param(case, marks=marks)
+
+
+@pytest.mark.parametrize("case", list(_ra_params()))
+def test_rate_analysis_round_trip(case, ifc, fake_tool):
+    epu = fx.add_schedule(fake_tool, "EPU", "SCHEDULEOFRATES")
+    spec = _rate_analysis_cases(ifc, fake_tool, epu)[case]
+    item = fx.add_item(fake_tool, epu, "NP.01", "New price")
+    applied = fx.write_rate_analysis(fake_tool, item, unit_entity=fx.unit(ifc, "mq"), **spec)
+
+    _context, loaded = _load(item)
+
+    assert loaded.cost_value_mode == "RATE_ANALYSIS"
+    assert _analysis(loaded) == _analysis(applied)
+
+
+@pytest.mark.parametrize("case", _RA_CASES)
+def test_rate_analysis_price_matches_bonsai_and_prints(case, ifc, fake_tool):
+    """The editor's final price, the cached summary value, Bonsai's computed
+    value and the rate-analysis PDF reader all agree."""
+    epu = fx.add_schedule(fake_tool, "EPU", "SCHEDULEOFRATES")
+    spec = _rate_analysis_cases(ifc, fake_tool, epu)[case]
+    item = fx.add_item(fake_tool, epu, "NP.01", "New price")
+    applied = fx.write_rate_analysis(fake_tool, item, unit_entity=fx.unit(ifc, "mq"), **spec)
+    final = ed_op._get_totals(applied)[-1]
+
+    (summary,) = item.CostValues
+    assert summary.AppliedValue.wrappedValue == pytest.approx(round(final, 2))
+    assert bonsai_oracle.item_view(item)["unit_price"] == pytest.approx(final, abs=0.005)
+
+    data = prints_op.read_rate_analysis_from_ifc(ifc, item)
+    printed = (sum(c["line_total"] for c in data["components"])
+               + data["safety"] + data["overhead"] + data["profit"] + data["rounding"])
+    assert printed == pytest.approx(data["stored_total"], abs=0.005)
+
+
+def test_rate_analysis_apply_reshares_values_with_dependents(ifc, fake_tool):
+    item = fx.scenario_rate_analysis_linked(fake_tool)
+    rate = tc.get_rate_controller(item)
+    context, ed = _load(rate)
+    ed.rate_analysis_profit_pct = 12.0
+    make_operator(ed_op.RA_OT_ApplyToIfc)._execute(context)
+
+    assert tc.is_item_in_sync(item)
+    assert bonsai_oracle.item_view(item)["unit_price"] == pytest.approx(
+        bonsai_oracle.item_view(rate)["unit_price"])
+
+
+# ---------------------------------------------------------------------------
+# Load → Apply without edits must not change the file
+# ---------------------------------------------------------------------------
+
+_APPLY_OPERATOR = {
+    "FIXED": ed_op.CV_OT_ApplyFixed,
+    "RATE_ANALYSIS": ed_op.RA_OT_ApplyToIfc,
+    "SUM": ed_op.CV_OT_ApplySum,
+}
+
+_IDEMPOTENCE_KNOWN = {
+    "unit_basis_10": (
+        "Fixed mode reads the value but not the UnitBasis quantity, and writes "
+        "UnitBasis 1 back: a price per 10 m becomes a price per m"),
+}
+
+
+@pytest.mark.parametrize("scenario", [
+    pytest.param(s, marks=[pytest.mark.xfail(strict=True, reason=_IDEMPOTENCE_KNOWN[s])]
+                 if s in _IDEMPOTENCE_KNOWN else [])
+    for s in fx.SCENARIOS
+])
+def test_load_then_apply_changes_nothing(scenario, ifc, fake_tool):
+    item = fx.SCENARIOS[scenario](fake_tool)
+    owner = tc.get_rate_controller(item) or item   # values live on the rate
+    before = fingerprint.item(owner)
+    total_before = bonsai_oracle.item_view(item)["total"]
+
+    context, ed = _load(owner)
+    op = make_operator(_APPLY_OPERATOR[ed.cost_value_mode])
+    op._execute(context)
+
+    assert op.reports == []
+    assert fingerprint.diff(before, fingerprint.item(owner)) == []
+    assert bonsai_oracle.item_view(item)["total"] == pytest.approx(total_before)
+
+
+def test_load_then_apply_on_a_chapter_keeps_the_sum(ifc, fake_tool):
+    item = fx.scenario_epu_flat_linked(fake_tool)
+    chapter = item.Nests[0].RelatingObject
+    before = fingerprint.item(chapter)
+    context, ed = _load(chapter)
+    assert ed.cost_value_mode == "SUM"
+    make_operator(ed_op.CV_OT_ApplySum)._execute(context)
+    assert fingerprint.diff(before, fingerprint.item(chapter)) == []
+
+
+def test_fixed_round_trip(ifc, fake_tool):
+    schedule = fx.add_schedule(fake_tool, "EPU", "SCHEDULEOFRATES")
+    item = fx.add_item(fake_tool, schedule, "F.01", "Fixed")
+    mq = fx.unit(ifc, "mq")
+    fx.write_fixed(fake_tool, item, [
+        {"category": "LABOR", "description": "Labour share", "unit_price": 12.0},
+        {"category": "MATERIAL", "description": "Material share", "unit_price": 30.5},
+    ], unit_entity=mq)
+
+    _context, ed = _load(item)
+
+    assert ed.cost_value_mode == "FIXED"
+    assert [(c.category, c.description, c.unit_price) for c in ed.cost_value_fixed_components] == [
+        ("LABOR", "Labour share", 12.0), ("MATERIAL", "Material share", 30.5)]
+    assert ed.cost_value_fixed_unit == str(mq.id())
+    assert ed.cost_value_fixed_unit_mixed is False
+
+
+# ---------------------------------------------------------------------------
+# Draft operators
+# ---------------------------------------------------------------------------
+
+def test_start_draft_starts_without_safety(ifc, fake_tool):
+    """The UI offers Start Draft only on items that are not yet a rate
+    analysis; loading one of those resets safety, so the draft starts at 0
+    even though StartDraft itself doesn't reset it (harmless today)."""
+    item = fx.scenario_fixed_single(fake_tool)
+    context, ed = _load(item)
+    make_operator(ed_op.RA_OT_StartDraft).execute(context)
+    assert ed.rate_analysis_safety_pct == 0.0
+    assert (ed.rate_analysis_overhead_pct, ed.rate_analysis_profit_pct) == (15.0, 10.0)
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "Clear Analysis (trash icon on an applied analysis) resets overhead, profit and "
+    "rounding but not rate_analysis_safety_pct"))
+def test_clear_all_resets_safety(ifc, fake_tool):
+    item = fx.scenario_rate_analysis_linked(fake_tool)
+    context, ed = _load(tc.get_rate_controller(item))
+    assert ed.rate_analysis_safety_pct == 3.0
+    make_operator(ed_op.RA_OT_ClearAll).execute(context)
+    assert ed.rate_analysis_safety_pct == 0.0
+
+
+# ---------------------------------------------------------------------------
+# Adding and moving cost items
+# ---------------------------------------------------------------------------
+
+def _schedule_with(fake_tool, nested):
+    """A schedule with roots [A, B, C]; if nested, they are children of a root P."""
+    schedule = fx.add_schedule(fake_tool, "CME", "PRICEDBILLOFQUANTITIES")
+    parent = fx.add_item(fake_tool, schedule, "P", "P") if nested else schedule
+    items = [fx.add_item(fake_tool, parent, code, code) for code in "ABC"]
+    return schedule, items
+
+
+def _siblings(item):
+    return tc.get_cost_item_siblings(item)[1]
+
+
+def _add_relative(schedule, active, position):
+    context = fx.editor_context()
+    bim = context.scene.BIMCostProperties
+    bim.active_cost_schedule_id = schedule.id()
+    bim.active_cost_item.ifc_definition_id = active.id()
+    make_operator(ed_op.RA_OT_AddCostItem, position=position, summary=False)._execute(context)
+    return context.scene.bonsai5d_cost_editor.rate_analysis_target_ifc_id
+
+
+_ROOT_ADD = ("_find_parent_and_index only looks at IfcRelNests: for a root item it finds "
+             "no parent, so Before/After appends the new item at the end of the schedule")
+
+
+@pytest.mark.parametrize("nested", [
+    pytest.param(False, id="root", marks=pytest.mark.xfail(strict=True, reason=_ROOT_ADD)),
+    pytest.param(True, id="nested"),
+])
+@pytest.mark.parametrize("position, expected", [("BEFORE", "A?BC"), ("AFTER", "AB?C")])
+def test_add_cost_item_before_after(nested, position, expected, ifc, fake_tool):
+    schedule, (a, b, c) = _schedule_with(fake_tool, nested)
+    new_id = _add_relative(schedule, b, position)
+    order = "".join(i.Identification or "?" for i in _siblings(ifc.by_id(new_id)))
+    assert order == expected
+
+
+def test_add_cost_item_as_child(ifc, fake_tool):
+    schedule, (a, b, c) = _schedule_with(fake_tool, nested=False)
+    new_id = _add_relative(schedule, b, "CHILD")
+    assert cost_util.get_nested_cost_items(b) == [ifc.by_id(new_id)]
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["root", "nested"])
+def test_move_cost_item(nested, ifc, fake_tool):
+    schedule, (a, b, c) = _schedule_with(fake_tool, nested)
+    assert tc.move_cost_item(b, -1) is True
+    assert [i.Identification for i in _siblings(b)] == ["B", "A", "C"]
+    assert tc.move_cost_item(b, -1) is False
+    if not nested:
+        assert [i.Identification for i in cost_util.get_root_cost_items(schedule)] == ["B", "A", "C"]
