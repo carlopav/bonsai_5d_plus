@@ -63,10 +63,11 @@ def _source_project(tool):
         fx.add_quantities(f, item, fx.unit(f, unit_str), rows)
         return item
 
-    linked(sub, screed, "mq", [("Floor", 7.0, "2 × 3.5 × 1 × 1"),
-                               ("Niche", 1.2, "1 × 1.2 × 1 × 1")])
-    linked(sub, tiles, "mq", [("Floor", 8.0, "1 × 4 × 2 × 1")])
-    linked(chapter, demolition, "mc", [("Old slab", 3.0, "1 × 5 × 3 × 0.2")])
+    # Formulas as the measurement book writes them: empty fields are 0.
+    linked(sub, screed, "mq", [("Floor", 7.0, "2 × 3.5 × 0 × 0"),
+                               ("Niche", 1.2, "0 × 1.2 × 0 × 0")])
+    linked(sub, tiles, "mq", [("Floor", 8.0, "0 × 4 × 2 × 0")])
+    linked(chapter, demolition, "mc", [("Old slab", 3.0, "0 × 5 × 3 × 0.2")])
 
     own = fx.add_item(tool, chapter, "X.9", "Site setup")
     fx.write_fixed(tool, own, [{"unit_price": 1500.0}], unit_entity=fx.unit(f, "a corpo"))
@@ -175,9 +176,25 @@ def test_reimport_keeps_measurement_rows(reimported):
         rows = [(q.Name, round(q[3], 6), q.Formula) for q in item.CostQuantities]
         rows2 = [(q.Name, round(q[3], 6), q.Formula) for q in after[code].CostQuantities]
         assert [r[:2] for r in rows2] == [r[:2] for r in rows], code
-        # A row without a formula comes back as "1 × 1 × 1 × 1" (XPWE always has
-        # the four columns); one with a formula must come back unchanged.
+        # A row without a formula comes back as "<qty> × 0 × 0 × 0" (XPWE always
+        # has the four columns); one with a formula must come back unchanged.
         assert [r2[2] for r, r2 in zip(rows, rows2) if r[2]] == [r[2] for r in rows if r[2]], code
+
+
+def test_empty_xpwe_columns_are_read_as_zero():
+    """Issue #8: an RGItem with only PartiUguali = 1 is 1 × 0 × 0 × 0, so the
+    measurement book shows 1 in NR and leaves the other fields empty."""
+    import xml.etree.ElementTree as ET
+
+    vc = ET.fromstring(
+        "<VCItem><PweVCMisure>"
+        "<RGItem><Descrizione>One</Descrizione><PartiUguali>1</PartiUguali></RGItem>"
+        "<RGItem><Descrizione>Floor</Descrizione><Lunghezza>4</Lunghezza><Larghezza>2,5</Larghezza></RGItem>"
+        "<RGItem><Descrizione>Note</Descrizione></RGItem>"
+        "</PweVCMisure></VCItem>")
+    rows = ParserXpwe()._parse_rg_items(vc)
+    assert [(r["qty"], r["formula"]) for r in rows] == [
+        (1.0, "1 × 0 × 0 × 0"), (10.0, "0 × 4 × 2,5 × 0"), (0.0, "")]
 
 
 def test_reimport_links_items_to_rates(reimported):

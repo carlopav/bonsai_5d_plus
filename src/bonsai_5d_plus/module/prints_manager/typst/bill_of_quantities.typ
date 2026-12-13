@@ -113,8 +113,9 @@
 // unused positions differently:
 //   - the measurement book (_build_formula_qty) writes 0, and skips zero fields
 //     when computing the partial, so a 0 is always padding;
-//   - the XPWE import (core/parsers/xpwe.py) writes 1 for an empty column, so
-//     there a 1 is padding — but a 1 typed into the NR field is a real count.
+//   - the XPWE import (core/parsers/xpwe.py) wrote 1 for an empty column until
+//     issue #8 (now 0), so in older files a 1 is padding — but a 1 typed into
+//     the NR field is a real count.
 // From the string alone those two 1s are indistinguishable. What saves us is
 // that a factor of 1 never changes the product: it is dropped whenever another
 // factor survives, and kept only when it is all that is left, which is exactly

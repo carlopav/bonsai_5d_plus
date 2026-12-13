@@ -70,8 +70,8 @@ def split_formula(formula, value):
         if 1 <= len(parts) <= 4:
             cells = []
             for p in parts:
-                # An unused position is written as "1" by the XPWE importer and as
-                # "0" by the measurement book (which skips zero fields when it
+                # An unused position is written as "1" by the XPWE importer before
+                # issue #8 (now "0") and as "0" by the measurement book (which skips zero fields when it
                 # computes the partial). Both mean "no factor on this axis"; left
                 # in, a "0" would zero the product and the row would never
                 # reconcile with its value.

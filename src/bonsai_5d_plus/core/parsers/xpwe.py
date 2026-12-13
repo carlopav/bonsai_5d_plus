@@ -395,8 +395,10 @@ class ParserXpwe(PriceListParser):
         (empty factors count as 1). Expressions like '256.667-23' are evaluated
         via _eval_expr and kept verbatim in the formula.
 
-        To avoid losing information, the formula keeps all four positions
-        (empty factors shown as "1"), so which factor is which is preserved.
+        To avoid losing information, the formula keeps all four positions, so
+        which factor is which is preserved. Empty factors are written as "0",
+        as the measurement book does (it skips zero fields when it computes the
+        partial): a "1" would show up there as a real factor (issue #8).
         Note/heading rows (no numeric dimension, qty 0) keep their description
         and carry no formula, so their text survives without affecting the total.
         """
@@ -419,7 +421,7 @@ class ParserXpwe(PriceListParser):
                 parts = []
                 for r in raws:
                     if r == "":
-                        parts.append("1")
+                        parts.append("0")
                     else:
                         try:
                             float(r.replace(",", "."))
