@@ -47,16 +47,28 @@ _UNIT_TO_SI_DESCRIPTOR = {
     "km": ("LENGTHUNIT", "METRE",        "KILO"),
     "dm": ("LENGTHUNIT", "METRE",        "DECI"),
     "cm": ("LENGTHUNIT", "METRE",        "CENTI"),
+    # Area and volume sub-multiples are prefixed SQUARE_/CUBIC_METRE, as IFC
+    # defines them: the prefix applies to the metre, so CENTI SQUARE_METRE is
+    # (cm)² = 0.0001 m². See _check_prefixed_power_units.
+    "dm2": ("AREAUNIT",   "SQUARE_METRE", "DECI"),
+    "dmq": ("AREAUNIT",   "SQUARE_METRE", "DECI"),
+    "dm²": ("AREAUNIT",   "SQUARE_METRE", "DECI"),
+    "cm2": ("AREAUNIT",   "SQUARE_METRE", "CENTI"),
+    "cmq": ("AREAUNIT",   "SQUARE_METRE", "CENTI"),
+    "cm²": ("AREAUNIT",   "SQUARE_METRE", "CENTI"),
+    "dmc": ("VOLUMEUNIT", "CUBIC_METRE",  "DECI"),
+    "dm3": ("VOLUMEUNIT", "CUBIC_METRE",  "DECI"),
+    "dm³": ("VOLUMEUNIT", "CUBIC_METRE",  "DECI"),
+    "cmc": ("VOLUMEUNIT", "CUBIC_METRE",  "CENTI"),
+    "cm3": ("VOLUMEUNIT", "CUBIC_METRE",  "CENTI"),
+    "cm³": ("VOLUMEUNIT", "CUBIC_METRE",  "CENTI"),
     "kg": ("MASSUNIT",   "GRAM",         "KILO"),
     "t":  ("MASSUNIT",   "GRAM",         "MEGA"),
     "ton": ("MASSUNIT",  "GRAM",         "MEGA"),
 }
 
 # unit string → (UnitType, canonical_name, factor, SI_base_UnitType, SI_base_Name, SI_base_Prefix)
-# factor = how many SI-base units one of these equals (e.g. 1 cm² = 0.0001 m²).
-# Area sub-multiples MUST be conversion units, not prefixed IfcSIUnit: ifcopenshell
-# applies an SI prefix linearly even to SQUARE_METRE, so SQUARE_METRE+CENTI would
-# wrongly scale to 0.01 m² instead of 0.0001 m².
+# factor = how many SI-base units one of these equals (e.g. 1 h = 3600 s).
 #
 # Names follow the IFC convention ifcopenshell uses for conversion based units
 # (lowercase words: "hour", "litre", ...), so that ifcopenshell.util.unit finds
@@ -68,18 +80,8 @@ _UNIT_TO_CONVERSION_DESCRIPTOR = {
     "ore": ("TIMEUNIT", "hour",   3600.0, "TIMEUNIT", "SECOND", None),
     "ora": ("TIMEUNIT", "hour",   3600.0, "TIMEUNIT", "SECOND", None),
     "min": ("TIMEUNIT", "minute",   60.0, "TIMEUNIT", "SECOND", None),
-    # Area sub-multiples (relative to SQUARE_METRE)
-    "dm2": ("AREAUNIT", "square decimetre",  0.01,   "AREAUNIT", "SQUARE_METRE", None),
-    "dmq": ("AREAUNIT", "square decimetre",  0.01,   "AREAUNIT", "SQUARE_METRE", None),
-    "dm²": ("AREAUNIT", "square decimetre",  0.01,   "AREAUNIT", "SQUARE_METRE", None),
-    "cm2": ("AREAUNIT", "square centimetre", 0.0001, "AREAUNIT", "SQUARE_METRE", None),
-    "cmq": ("AREAUNIT", "square centimetre", 0.0001, "AREAUNIT", "SQUARE_METRE", None),
-    "cm²": ("AREAUNIT", "square centimetre", 0.0001, "AREAUNIT", "SQUARE_METRE", None),
-    # Volume sub-multiples (relative to CUBIC_METRE; same reason as area above)
-    "l":   ("VOLUMEUNIT", "litre",            0.001, "VOLUMEUNIT", "CUBIC_METRE", None),
-    "dmc": ("VOLUMEUNIT", "cubic decimetre",  0.001, "VOLUMEUNIT", "CUBIC_METRE", None),
-    "cmc": ("VOLUMEUNIT", "cubic centimetre", 1e-6,  "VOLUMEUNIT", "CUBIC_METRE", None),
-    # Mass: 1 quintal = 100 kg
+    "l":   ("VOLUMEUNIT", "litre",   0.001, "VOLUMEUNIT", "CUBIC_METRE", None),
+    # Mass: 1 quintal = 100 kg. ifcopenshell has no symbol for it ("?").
     "q":        ("MASSUNIT", "quintal", 100.0, "MASSUNIT", "GRAM", "KILO"),
     "quintale": ("MASSUNIT", "quintal", 100.0, "MASSUNIT", "GRAM", "KILO"),
     "quintali": ("MASSUNIT", "quintal", 100.0, "MASSUNIT", "GRAM", "KILO"),
@@ -129,10 +131,30 @@ def _find_si_unit(file, unit_type, si_name, prefix):
     return None
 
 
+def _check_prefixed_power_units():
+    """Raise if this ifcopenshell scales a prefixed SQUARE_/CUBIC_METRE
+    linearly (CENTI SQUARE_METRE = 0.01 m² instead of 0.0001 m²). Fixed in
+    IfcOpenShell in August 2026 (issue #9278); with an older Bonsai every
+    quantity in dm², cm², dm³ or cm³ would be converted wrongly."""
+    import ifcopenshell
+    import ifcopenshell.util.unit
+
+    probe = ifcopenshell.file(schema="IFC4")
+    unit = probe.createIfcSIUnit(UnitType="AREAUNIT", Prefix="CENTI", Name="SQUARE_METRE")
+    if abs(ifcopenshell.util.unit.get_named_unit_scale(unit) - 1e-4) > 1e-12:
+        raise RuntimeError(
+            "This Bonsai is too old for dm², cm², dm³ and cm³: its IfcOpenShell "
+            "converts them wrongly (fixed in August 2026, IfcOpenShell issue #9278). "
+            "Please update Bonsai."
+        )
+
+
 def _get_or_create_si_unit(file, unit_type, si_name, prefix):
     found = _find_si_unit(file, unit_type, si_name, prefix)
     if found:
         return found
+    if prefix and si_name in ("SQUARE_METRE", "CUBIC_METRE"):
+        _check_prefixed_power_units()
     import ifcopenshell.api.unit
     import ifcopenshell.util.unit
     # The unit type alone names an SI unit (AREAUNIT -> SQUARE_METRE, ...).
@@ -166,10 +188,9 @@ def get_or_create_unit_entity(file, unit_str):
                 return u
         # TODO: replace the hand-built unit below with
         # ifcopenshell.api.unit.add_conversion_based_unit(file, name=name) once
-        # IfcOpenShell (1) reuses the project's base IfcSIUnit instead of adding a
-        # new one each time, and (2) knows square/cubic decimetre and centimetre
-        # and quintal in util.unit's si_conversions, imperial_types and
-        # unit_symbols. Not reported upstream yet.
+        # IfcOpenShell reuses the project's base IfcSIUnit instead of adding a
+        # new one each time. Not reported upstream yet. (The quintal would also
+        # need adding to util.unit's tables: accepted as is.)
         base_si = _get_or_create_si_unit(file, base_type, base_name, base_prefix)
         dims = _make_dimensional_exponents(file, unit_type)
         conversion_factor = file.create_entity(

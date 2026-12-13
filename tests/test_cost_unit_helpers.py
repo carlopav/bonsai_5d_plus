@@ -211,6 +211,30 @@ def test_conversion_units_get_a_symbol_from_ifcopenshell(text, symbol, ifc):
     assert ifcopenshell.util.unit.get_unit_symbol(unit) == symbol
 
 
+@pytest.mark.parametrize("text, unit_type, prefix, symbol, scale", [
+    ("dmq", "AREAUNIT", "DECI", "dm2", 1e-2),
+    ("cm²", "AREAUNIT", "CENTI", "cm2", 1e-4),
+    ("dmc", "VOLUMEUNIT", "DECI", "dm3", 1e-3),
+    ("cmc", "VOLUMEUNIT", "CENTI", "cm3", 1e-6),
+])
+def test_area_and_volume_sub_multiples_are_prefixed_si_units(text, unit_type, prefix, symbol, scale, ifc):
+    import ifcopenshell.util.unit
+
+    unit = cost_tool.get_or_create_unit_entity(ifc, text)
+    assert (unit.is_a(), unit.UnitType, unit.Prefix) == ("IfcSIUnit", unit_type, prefix)
+    assert ifcopenshell.util.unit.get_unit_symbol(unit) == symbol
+    assert ifcopenshell.util.unit.get_named_unit_scale(unit) == pytest.approx(scale)
+    assert cost_tool.get_or_create_unit_entity(ifc, text) == unit   # reused
+
+
+def test_a_too_old_ifcopenshell_refuses_prefixed_area_units(ifc, monkeypatch):
+    import ifcopenshell.util.unit
+
+    monkeypatch.setattr(ifcopenshell.util.unit, "get_named_unit_scale", lambda unit: 0.01)
+    with pytest.raises(RuntimeError, match="too old"):
+        cost_tool.get_or_create_unit_entity(ifc, "cmq")
+
+
 def test_an_uppercase_unit_of_an_older_file_is_reused(ifc):
     old = cost_tool.get_or_create_unit_entity(ifc, "h")
     old.Name = "HOUR"   # as written before 2026-12

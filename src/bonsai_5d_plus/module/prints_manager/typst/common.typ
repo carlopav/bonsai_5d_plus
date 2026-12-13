@@ -173,8 +173,6 @@
   // conversion-unit names in the IFC convention, used since 2026-12 (the
   // uppercase spellings above are those of older files)
   "hour": "h", "minute": "min", "litre": "l", "quintal": "q",
-  "square decimetre": "dm²", "square centimetre": "cm²",
-  "cubic decimetre": "dm³", "cubic centimetre": "cm³",
   // compact forms from ifcopenshell.get_unit_symbol
   "m2": "m²", "m3": "m³", "cm2": "cm²", "dm2": "dm²", "mm2": "mm²", "cm3": "cm³", "dm3": "dm³", "Mg": "t",
   "hr": "h", "L": "l",

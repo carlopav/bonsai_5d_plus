@@ -172,7 +172,7 @@ def test_importer_quantity_class_matches_its_unit(unit_str, ifc_class, expected,
     assert tc.get_or_create_quantity_unit(ifc, unit_str).UnitType == expected
 
 
-@pytest.mark.parametrize("unit_str, factor", [("l", 0.001), ("dmc", 0.001), ("cmc", 1e-6),
+@pytest.mark.parametrize("unit_str, factor", [("l", 0.001), ("h", 3600.0),
                                               ("100 kg", 100.0), ("q", 100.0)])
 def test_conversion_units_convert_correctly(unit_str, factor, ifc):
     import ifcopenshell.util.unit as unit_util
