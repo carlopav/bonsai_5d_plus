@@ -5,7 +5,8 @@
 
 import bpy
 from . import data as _data
-from .data import _get_ifc, _get_schedules, _get_applied_value, _get_quantity, _iter_leaves, _copy_items, _build_comparison, _invalidate_tender_enum_caches
+from ...tool.cost import get_item_unit_price, remove_all_cost_values
+from .data import _get_ifc, _get_schedules, _get_quantity, _iter_leaves, _copy_items, _build_comparison, _invalidate_tender_enum_caches
 from ...tool.cost import refresh_cost_ui
 
 try:
@@ -83,7 +84,7 @@ class EditTenderPricesOperator(*_IfcOperatorBase):
             e.item_name = item.Name or ""
             e.unit_label = unit
             e.quantity = qty
-            e.unit_price = _get_applied_value(item)
+            e.unit_price = get_item_unit_price(item)
 
         return context.window_manager.invoke_props_dialog(self, width=720, confirm_text="Apply")
 
@@ -124,8 +125,7 @@ class EditTenderPricesOperator(*_IfcOperatorBase):
                 item = file.by_id(entry.ifc_id)
             except Exception:
                 continue
-            for cv in list(item.CostValues or []):
-                tool.Ifc.run("cost.remove_cost_value", parent=item, cost_value=cv)
+            remove_all_cost_values(tool, item)
             if entry.unit_price > 0.0:
                 cv = tool.Ifc.run("cost.add_cost_value", parent=item)
                 tool.Ifc.run("cost.edit_cost_value", cost_value=cv,

@@ -14,6 +14,8 @@ from ...tool.cost import parse_cost_value_ref
 from ...tool.cost import PRICED_BOQ_TYPES
 from ...tool.cost import hierarchy_code_map as _compute_hierarchy_map
 from ...tool.cost import max_hierarchy_level as _max_hierarchy_level
+from ...tool.cost import get_cost_item_schedule as _schedule_of
+from ...tool.cost import get_rate_controller as _rate_controller
 
 
 def _open_file(path):
@@ -39,26 +41,6 @@ def _get_ifc_path():
         return tool.Ifc.get_path()
     except Exception:
         return None
-
-
-def _rate_controller(cost_item):
-    """The Schedule-of-Rates cost item controlling this one, via IfcRelAssignsToControl."""
-    for rel in (cost_item.HasAssignments or []):
-        if rel.is_a("IfcRelAssignsToControl"):
-            ctrl = rel.RelatingControl
-            if ctrl.is_a("IfcCostItem"):
-                return ctrl
-    return None
-
-
-def _schedule_of(cost_item):
-    """The IfcCostSchedule a cost item belongs to (walks up the nesting)."""
-    for rel in (cost_item.HasAssignments or []):
-        if rel.is_a("IfcRelAssignsToControl") and rel.RelatingControl.is_a("IfcCostSchedule"):
-            return rel.RelatingControl
-    for rel in (cost_item.Nests or []):
-        return _schedule_of(rel.RelatingObject)
-    return None
 
 
 def _source_rate_label(ifc, cost_item):

@@ -19,6 +19,7 @@
 """IfcCostSchedule importer (re-import an existing schedule as a rate list)."""
 
 from .base import PriceListParser
+from ...tool.cost import ifc_unit_to_str, read_epu_cost_values
 
 
 class ParserIfcCostSchedule(PriceListParser):
@@ -31,17 +32,9 @@ class ParserIfcCostSchedule(PriceListParser):
         root_items = cost_util.get_root_cost_items(schedule)
         index = 0
 
-        def _val(cost_item):
-            for cv in (cost_item.CostValues or []):
-                try:
-                    v = cv.AppliedValue
-                    if v is not None:
-                        return float(v.wrappedValue if hasattr(v, 'wrappedValue') else v)
-                except Exception:
-                    pass
-            return 0.0
-
-        def _labor(cost_item):
+        def _component_labor(cost_item):
+            # Rate-analysis layout: one summary value whose Components carry the
+            # categories (the flat EPU layout keeps them at the top level).
             for cv in (cost_item.CostValues or []):
                 for sub in (getattr(cv, 'Components', None) or []):
                     if getattr(sub, 'Category', None) == 'Labor':
@@ -55,6 +48,10 @@ class ParserIfcCostSchedule(PriceListParser):
         def traverse(cost_item, level, parent_indices):
             nonlocal index
             has_children = bool(cost_item.IsNestedBy)
+            value, incidences, unit_entity = read_epu_cost_values(cost_item)
+            unit = ifc_unit_to_str(unit_entity)
+            if not incidences["labor"]:
+                incidences["labor"] = _component_labor(cost_item)
             self.xml_rate_list.append({
                 "index": index,
                 "ifc_id": cost_item.id(),
@@ -64,12 +61,9 @@ class ParserIfcCostSchedule(PriceListParser):
                 "id": cost_item.Identification or "",
                 "name": cost_item.Name or "",
                 "desc": cost_item.Description or "",
-                "unit": "",
-                "value": _val(cost_item),
-                "labor": _labor(cost_item),
-                "equipment": 0.0,
-                "materials": 0.0,
-                "safety": 0.0,
+                "unit": "" if unit == "1" else unit,
+                "value": round(value, 6),
+                **incidences,
             })
             current_index = index
             index += 1

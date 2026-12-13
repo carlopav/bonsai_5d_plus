@@ -19,6 +19,8 @@ from ...tool.cost import (
     get_rate_dependents,
     resync_rate_values,
     get_rate_controller,
+    get_item_unit_price,
+    remove_all_cost_values,
     unlink_from_rate,
     duplicate_and_relink_rate,
     is_summary_cost_item,
@@ -253,30 +255,23 @@ def _remove_description_text():
 # ---------------------------------------------------------------------------
 
 def _get_rate_value_and_unit(file, source_ifc_id):
-    """(total_value, unit_str) for a rate item's current CostValues, or (None, "")."""
+    """(unit price, unit_str) of a rate item, as Bonsai prices it, or (None, "").
+
+    The price is per one unit of measure (a UnitBasis of 10 m is divided out);
+    the unit is the one that UnitBasis names (the last CostValue's, as Bonsai
+    reads it, else the first one found)."""
     try:
         rate_item = file.by_id(source_ifc_id)
         cvs = list(rate_item.CostValues or [])
         if not cvs:
             return None, ""
-        # Nested structure: summary CV holds the total directly, unit on the same CV
-        if len(cvs) == 1 and (getattr(cvs[0], "Components", None) or []):
-            v = cvs[0].AppliedValue
-            total = float(v.wrappedValue if hasattr(v, "wrappedValue") else v) if v is not None else None
-            _, unit_str = _read_unit_basis(cvs[0])
-            return total, unit_str or ""
-        # Flat structure (legacy / plain EPU / Fixed): sum all, take the first unit found
-        total, found, unit_str = 0.0, False, ""
-        for cv in cvs:
-            if cv.AppliedValue is not None:
-                v = cv.AppliedValue
-                total += float(v.wrappedValue if hasattr(v, "wrappedValue") else v)
-                found = True
-            if not unit_str:
-                _, u = _read_unit_basis(cv)
-                if u:
-                    unit_str = u
-        return (total if found else None), unit_str
+        unit_str = ""
+        for cv in reversed(cvs):
+            _, u = _read_unit_basis(cv)
+            if u:
+                unit_str = u
+                break
+        return get_item_unit_price(rate_item), unit_str
     except Exception:
         return None, ""
 
@@ -397,32 +392,6 @@ def _pct_label(label, pct):
 def _parse_pct(name):
     m = re.search(r"(\d+(?:\.\d+)?)\s*%", name or "")
     return float(m.group(1)) if m else None
-
-
-def _remove_analysis_values(tool, cost_item):
-    file = tool.Ifc.get()
-    for cv in list(cost_item.CostValues or []):
-        for sub_cv in list(getattr(cv, "Components", None) or []):
-            file.remove(sub_cv)
-        tool.Ifc.run("cost.remove_cost_value", parent=cost_item, cost_value=cv)
-
-
-def _get_cost_schedule(cost_item):
-    for rel in (cost_item.HasAssignments or []):
-        if rel.is_a("IfcRelAssignsToControl") and rel.RelatingControl.is_a("IfcCostSchedule"):
-            return rel.RelatingControl
-    for rel in (cost_item.Nests or []):
-        return _get_cost_schedule(rel.RelatingObject)
-    return None
-
-
-def _get_cost_item_controller(cost_item):
-    for rel in (cost_item.HasAssignments or []):
-        if rel.is_a("IfcRelAssignsToControl"):
-            ctrl = rel.RelatingControl
-            if ctrl.is_a("IfcCostItem"):
-                return ctrl
-    return None
 
 
 def _read_cost_item_info(context):
@@ -1164,8 +1133,8 @@ class RA_OT_ApplyToIfc(*_IfcOperatorBase):
             return
 
         _write_cost_item_info(tool, cost_item, ed)
+        remove_all_cost_values(tool, cost_item)
         tool.Ifc.run("cost.edit_cost_item", cost_item=cost_item, attributes={"ObjectType": "RATE_ANALYSIS"})
-        _remove_analysis_values(tool, cost_item)
         _, safety, sg, profit, _, _, final = _get_totals(ed)
 
         def _add_cv(name, category, amount):
@@ -1252,7 +1221,7 @@ class CV_OT_ApplySum(*_IfcOperatorBase):
 
         _write_cost_item_info(tool, cost_item, ed)
         tool.Ifc.run("cost.edit_cost_item", cost_item=cost_item, attributes={"ObjectType": None})
-        _remove_analysis_values(tool, cost_item)
+        remove_all_cost_values(tool, cost_item)
 
         cv = tool.Ifc.run("cost.add_cost_value", parent=cost_item)
         tool.Ifc.run("cost.edit_cost_value", cost_value=cv, attributes={"Category": "*"})
@@ -1297,7 +1266,7 @@ class CV_OT_ApplyFixed(*_IfcOperatorBase):
 
         _write_cost_item_info(tool, cost_item, ed)
         tool.Ifc.run("cost.edit_cost_item", cost_item=cost_item, attributes={"ObjectType": None})
-        _remove_analysis_values(tool, cost_item)
+        remove_all_cost_values(tool, cost_item)
 
         unit_entity = resolve_unit_choice(file, ed.cost_value_fixed_unit, ed.cost_value_fixed_unit_custom)
 
@@ -1525,7 +1494,7 @@ class RA_OT_LoadController(*_IfcOperatorBase):
             if not file:
                 return False
             cost_item = file.by_id(ed.rate_analysis_target_ifc_id)
-            return _get_cost_item_controller(cost_item) is not None
+            return get_rate_controller(cost_item) is not None
         except Exception:
             return False
 
@@ -1534,7 +1503,7 @@ class RA_OT_LoadController(*_IfcOperatorBase):
         file = tool.Ifc.get()
         ed = context.scene.bonsai5d_cost_editor
         cost_item = file.by_id(ed.rate_analysis_target_ifc_id)
-        controller = _get_cost_item_controller(cost_item)
+        controller = get_rate_controller(cost_item)
         if controller:
             _load_cost_item(context, item_id=controller.id())
 

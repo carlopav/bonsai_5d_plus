@@ -9,6 +9,8 @@ import ifcopenshell.api.classification
 import ifcopenshell.util.classification
 import ifcopenshell.util.cost
 
+from ...tool.cost import get_item_total
+
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _CLASSIFICATIONS_DIR = os.path.normpath(
     os.path.join(_THIS_DIR, "..", "..", "data", "classifications")
@@ -227,35 +229,13 @@ def _set_code(file, cost_item, ifc_name, code, code_names):
 # Total + summary traversal
 # ---------------------------------------------------------------------------
 
-def _get_item_total(cost_item):
-    rate = 0.0
-    for cv in (cost_item.CostValues or []):
-        try:
-            v = cv.AppliedValue
-            if v is not None:
-                rate += float(v.wrappedValue if hasattr(v, "wrappedValue") else v)
-        except Exception:
-            pass
-    qty = 0.0
-    for cq in (cost_item.CostQuantities or []):
-        for attr in ("LengthValue", "AreaValue", "VolumeValue", "WeightValue", "CountValue", "TimeValue"):
-            v = getattr(cq, attr, None)
-            if v is not None:
-                try:
-                    qty += float(v)
-                except Exception:
-                    pass
-                break
-    return rate * qty if qty else rate
-
-
 def _collect_totals(cost_item, inherited_code, ifc_name, accumulator):
     """Traverse propagating classification code downward; only leaf values counted."""
     code = _get_code(cost_item, ifc_name) or inherited_code
     children = [c for rel in (cost_item.IsNestedBy or []) for c in rel.RelatedObjects]
     if not children:
         key = code or "__none__"
-        accumulator[key] = accumulator.get(key, 0.0) + _get_item_total(cost_item)
+        accumulator[key] = accumulator.get(key, 0.0) + get_item_total(cost_item)
     else:
         for child in children:
             _collect_totals(child, code, ifc_name, accumulator)

@@ -20,6 +20,8 @@
 
 from typing import List, NotRequired, TypedDict
 
+from ...tool.cost import INCIDENCE_FIELDS
+
 
 class XmlRateItem(TypedDict):
     index: int
@@ -64,12 +66,7 @@ _SECTION_CATEGORY_KEYWORDS = (
 )
 
 # IFC category → XmlRateItem incidence field.
-_CATEGORY_FIELD = {
-    "Labor": "labor",
-    "Equipment": "equipment",
-    "Material": "materials",
-    "Safety": "safety",
-}
+_CATEGORY_FIELD = INCIDENCE_FIELDS
 
 
 def classify_section(desc):

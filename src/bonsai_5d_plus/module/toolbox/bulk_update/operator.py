@@ -5,7 +5,7 @@
 
 import bpy
 from . import data as _data
-from ....tool.cost import refresh_cost_ui, resync_rate_values
+from ....tool.cost import refresh_cost_ui, remove_all_cost_values, resync_rate_values
 
 try:
     from bonsai import tool as _bonsai_tool
@@ -77,18 +77,12 @@ class BulkUpdateCostSchedule(*_IfcOperatorBase):
     def _execute(self, context):
         from bonsai import tool
 
-        def remove_deep(parent, cost_value):
-            for component in list(cost_value.Components or []):
-                remove_deep(cost_value, component)
-            tool.Ifc.run("cost.remove_cost_value", parent=parent, cost_value=cost_value)
-
         count = 0
         for entry in _data._preview["to_update"]:
             ifc_item = entry["ifc_item"]
             rate = entry["rate"]
 
-            for cv in list(ifc_item.CostValues or []):
-                remove_deep(ifc_item, cv)
+            remove_all_cost_values(tool, ifc_item)
 
             cost_value = tool.Ifc.run("cost.add_cost_value", parent=ifc_item)
 

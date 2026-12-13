@@ -6,6 +6,8 @@
 import re
 import json
 
+from ....tool.cost import get_item_unit_price
+
 _preview = {"ordered": [], "to_update": []}
 
 
@@ -14,17 +16,6 @@ def _match_key(name, identification):
     if m:
         return m.group(1)
     return re.sub(r'^([A-Z]+)\d{2}(-)', r'\1\2', identification or '')
-
-
-def _get_cost_item_value(cost_item):
-    for cv in (cost_item.CostValues or []):
-        try:
-            v = cv.AppliedValue
-            if v is not None:
-                return float(v.wrappedValue if hasattr(v, 'wrappedValue') else v)
-        except Exception:
-            pass
-    return 0.0
 
 
 def _build_rate_index(context):
@@ -54,7 +45,7 @@ def compute_diff(context):
     def traverse(cost_item):
         key = _match_key(cost_item.Name or '', cost_item.Identification or '')
         if key:
-            old_value = _get_cost_item_value(cost_item)
+            old_value = get_item_unit_price(cost_item)
             entry = {
                 "ifc_item": cost_item,
                 "key": key,

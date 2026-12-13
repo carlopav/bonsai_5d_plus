@@ -507,10 +507,34 @@ def max_hierarchy_level(schedule):
     return depth(_cost_util.get_root_cost_items(schedule), 0)
 
 
+def remove_cost_value_deep(tool, parent, cost_value):
+    """cost.remove_cost_value plus the purge it leaves as a TODO.
+
+    A value used only by `parent` is removed with its whole Components tree
+    and its UnitBasis (the unit itself is shared and stays). A value shared
+    with other items, such as a rate's values on its CME items, is only taken
+    off `parent`."""
+    file = tool.Ifc.get()
+    unit_basis = None
+    if file.get_total_inverses(cost_value) == 1:
+        for component in list(cost_value.Components or []):
+            remove_cost_value_deep(tool, cost_value, component)
+        unit_basis = cost_value.UnitBasis
+    tool.Ifc.run("cost.remove_cost_value", parent=parent, cost_value=cost_value)
+    if unit_basis is not None and file.get_total_inverses(unit_basis) == 0:
+        file.remove(unit_basis)
+
+
 def remove_all_cost_values(tool, item):
-    """Remove all direct CostValues from item using the Bonsai undo-safe API."""
+    """Remove all of item's CostValues (see remove_cost_value_deep).
+
+    With its values gone the item is no longer a rate analysis, so the
+    RATE_ANALYSIS marker goes too: callers that write a new analysis set it
+    after writing."""
     for cv in list(item.CostValues or []):
-        tool.Ifc.run("cost.remove_cost_value", parent=item, cost_value=cv)
+        remove_cost_value_deep(tool, item, cv)
+    if item.ObjectType == "RATE_ANALYSIS":
+        tool.Ifc.run("cost.edit_cost_item", cost_item=item, attributes={"ObjectType": None})
 
 
 # ---------------------------------------------------------------------------
@@ -525,23 +549,146 @@ def remove_all_cost_values(tool, item):
 # ---------------------------------------------------------------------------
 
 def get_cost_item_schedule(item):
-    """The IfcCostSchedule an IfcCostItem belongs to (walks up the nesting)."""
-    for rel in (item.HasAssignments or []):
-        if rel.is_a("IfcRelAssignsToControl") and rel.RelatingControl.is_a("IfcCostSchedule"):
-            return rel.RelatingControl
-    for rel in (item.Nests or []):
-        return get_cost_item_schedule(rel.RelatingObject)
-    return None
+    """The IfcCostSchedule an IfcCostItem belongs to (walks up the nesting), or None."""
+    import ifcopenshell.util.cost
+    return ifcopenshell.util.cost.get_cost_schedule(item)
 
 
 def get_rate_controller(item):
-    """The rate IfcCostItem controlling this one (IfcRelAssignsToControl), or None."""
+    """The rate IfcCostItem controlling this one (IfcRelAssignsToControl), or None.
+
+    Not ifcopenshell.util.cost.get_assigned_rate_cost_item: that one reads
+    RelatingControl on every assignment and crashes on any other kind
+    (e.g. IfcRelAssignsToGroup)."""
     for rel in (item.HasAssignments or []):
         if rel.is_a("IfcRelAssignsToControl"):
             ctrl = rel.RelatingControl
             if ctrl.is_a("IfcCostItem"):
                 return ctrl
     return None
+
+
+# ---------------------------------------------------------------------------
+# Price, quantity and total of a cost item, as Bonsai's cost tree shows them
+#
+# The single reader for every module (tender, BoQ->SoR, bulk update, XPWE,
+# classification, editor). It follows Bonsai's CostData._load_cost_values on
+# top of ifcopenshell.util.cost, so the add-on never shows a figure that
+# disagrees with Bonsai's own tree:
+#   applied    sum of the item's top-level CostValues, each through
+#              calculate_applied_value, evaluated on the assigned rate if any
+#   unit basis the last CostValue's UnitBasis quantity (1 if it has none)
+#   unit price applied / unit basis: the price of one unit of quantity
+#   quantity   sum of the CostQuantities, None when there are none
+#   total      unit price x quantity, no quantity counting as 1
+# tests/bonsai_oracle.py holds the reference copy these are tested against.
+# ---------------------------------------------------------------------------
+
+def cost_value_amount(item, cost_value):
+    """One top-level CostValue of an item, evaluated the way Bonsai does."""
+    import ifcopenshell.util.cost
+    root = get_rate_controller(item) or item
+    try:
+        return float(ifcopenshell.util.cost.calculate_applied_value(root, cost_value))
+    except Exception:
+        # calculate_applied_value asserts on AppliedValue kinds it doesn't know.
+        v = cost_value.AppliedValue
+        try:
+            return float(getattr(v, "wrappedValue", v) or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+
+def get_item_unit_basis(item):
+    """The quantity the item's price refers to (Bonsai: the last CostValue's UnitBasis)."""
+    cvs = item.CostValues or []
+    if not cvs or not cvs[-1].UnitBasis:
+        return 1.0
+    vc = cvs[-1].UnitBasis.ValueComponent
+    try:
+        ub = float(getattr(vc, "wrappedValue", vc))
+    except (TypeError, ValueError):
+        return 1.0
+    return ub or 1.0
+
+
+def get_item_unit_price(item, default=0.0):
+    """Price of one unit of quantity, or `default` when the item has no CostValues."""
+    cvs = item.CostValues or []
+    if not cvs:
+        return default
+    return sum(cost_value_amount(item, cv) for cv in cvs) / get_item_unit_basis(item)
+
+
+def get_item_quantity(item):
+    """Sum of the item's measured quantities, or None when it has none.
+
+    None and 0 differ: no quantity means the price counts once, a measured
+    quantity of 0 means the item costs nothing."""
+    import ifcopenshell.util.cost
+    try:
+        return ifcopenshell.util.cost.get_total_quantity(item)
+    except Exception:
+        total = 0.0
+        for q in (item.CostQuantities or []):
+            try:
+                total += float(q[3] or 0.0)
+            except (TypeError, ValueError, IndexError):
+                pass
+        return total if item.CostQuantities else None
+
+
+def get_item_total(item):
+    """Unit price x quantity, an item with no quantity counting once."""
+    qty = get_item_quantity(item)
+    return get_item_unit_price(item) * (1.0 if qty is None else qty)
+
+
+# IfcCostValue.Category of a price-list incidence → its field in a parsed rate
+# (XmlRateItem) and in the XPWE exporter's model.
+INCIDENCE_FIELDS = {
+    "Labor": "labor",
+    "Equipment": "equipment",
+    "Material": "materials",
+    "Safety": "safety",
+}
+
+
+def read_epu_cost_values(item):
+    """The inverse of write_epu_cost_values: (unit price, incidences, unit entity).
+
+    incidences maps each INCIDENCE_FIELDS field to the amount of its category's
+    top-level CostValues. Amounts are per one unit of measure, and chapter SUM
+    aggregators (Category '*') are skipped. The unit is the first UnitBasis
+    found, or None."""
+    unit_basis = get_item_unit_basis(item)
+    price = 0.0
+    incidences = {f: 0.0 for f in INCIDENCE_FIELDS.values()}
+    unit = None
+    for cv in (item.CostValues or []):
+        if cv.Category == "*":
+            continue
+        amount = cost_value_amount(item, cv) / unit_basis
+        price += amount
+        field = INCIDENCE_FIELDS.get(cv.Category)
+        if field:
+            incidences[field] += amount
+        if unit is None and cv.UnitBasis is not None:
+            unit = cv.UnitBasis.UnitComponent
+    return price, incidences, unit
+
+
+def get_item_quantity_unit(item):
+    """The unit of the item's quantities (the project unit for their type when the
+    quantity names none, like Bonsai), or None."""
+    quantities = item.CostQuantities or []
+    if not quantities:
+        return None
+    import ifcopenshell.util.unit
+    try:
+        return ifcopenshell.util.unit.get_property_unit(quantities[0], item.file)
+    except Exception:
+        return None
 
 
 # A rate-analysis component CostValue points back at the price-list IfcCostItem it
@@ -649,9 +796,21 @@ def resync_rate_values(tool, rate_item):
     """
     deps = get_rate_dependents(rate_item)
     for dep in deps:
-        if not _same_cost_values(dep, rate_item):
-            tool.Ifc.run("cost.assign_cost_value", cost_item=dep, cost_rate=rate_item)
+        _share_rate_values(tool, dep, rate_item)
     return len(deps)
+
+
+def _share_rate_values(tool, item, rate):
+    """Point item at the rate's CostValues (cost.assign_cost_value), if not already.
+
+    The item's old values are removed deep first: assign_cost_value drops them
+    with the shallow cost.remove_cost_value, so the last item to let go of a
+    replaced rate analysis would leave its components orphaned in the file."""
+    if _same_cost_values(item, rate):
+        return
+    for cv in list(item.CostValues or []):
+        remove_cost_value_deep(tool, item, cv)
+    tool.Ifc.run("cost.assign_cost_value", cost_item=item, cost_rate=rate)
 
 
 def propagate_rate_to_dependents(tool, rate_item, with_identification=False):
@@ -660,8 +819,7 @@ def propagate_rate_to_dependents(tool, rate_item, with_identification=False):
     """
     deps = get_rate_dependents(rate_item)
     for dep in deps:
-        if not _same_cost_values(dep, rate_item):
-            tool.Ifc.run("cost.assign_cost_value", cost_item=dep, cost_rate=rate_item)
+        _share_rate_values(tool, dep, rate_item)
         attrs = {"Name": rate_item.Name, "Description": rate_item.Description}
         if with_identification:
             attrs["Identification"] = rate_item.Identification
@@ -677,8 +835,7 @@ def align_item_to_rate(tool, item, with_identification=False):
     rate = get_rate_controller(item)
     if rate is None:
         return False
-    if not _same_cost_values(item, rate):
-        tool.Ifc.run("cost.assign_cost_value", cost_item=item, cost_rate=rate)
+    _share_rate_values(tool, item, rate)
     attrs = {"Name": rate.Name, "Description": rate.Description}
     if with_identification:
         attrs["Identification"] = rate.Identification
@@ -693,16 +850,32 @@ def align_item_to_rate(tool, item, with_identification=False):
 _SHARED_UNIT_CLASSES = ("IfcNamedUnit", "IfcDerivedUnit", "IfcMonetaryUnit")
 
 
+def copy_cost_values(tool, source, target):
+    """Append to target independent deep copies of source's CostValues.
+
+    Lossless: every attribute (Name, Description, Category, Condition, dates,
+    ArithmeticOperator, the AppliedValue's own measure type, UnitBasis) and the
+    whole Components tree are kept, and units stay shared. Not via
+    cost.edit_cost_value, which rewrites every AppliedValue as an
+    IfcMonetaryMeasure (a percentage markup would become an amount)."""
+    copies = _deep_copy_cost_values(tool.Ifc.get(), source.CostValues)
+    if copies:
+        target.CostValues = list(target.CostValues or []) + copies
+
+
 def detach_shared_cost_values(tool, item):
     """Replace item's CostValues with independent deep copies, so it no
     longer shares IfcCostValue entities with any rate controller."""
+    copies = _deep_copy_cost_values(tool.Ifc.get(), item.CostValues)
+    item.CostValues = copies or None
+
+
+def _deep_copy_cost_values(file, cost_values):
     import ifcopenshell.util.element as element_util
-    file = tool.Ifc.get()
-    new_values = [
+    return [
         element_util.copy_deep(file, cv, exclude=_SHARED_UNIT_CLASSES)
-        for cv in (item.CostValues or [])
+        for cv in (cost_values or [])
     ]
-    item.CostValues = new_values if new_values else None
 
 
 def unlink_from_rate(tool, item, copy_info=False):
@@ -827,9 +1000,7 @@ def create_cost_item(file, selected_rate, create_new_item=True, combine_desc=Fal
             cost_item = tool.Ifc.run("cost.add_cost_item", cost_item=active_ifc_cost_item.Nests[0].RelatingObject)
     else:
         cost_item = active_ifc_cost_item
-        if cost_item.CostValues:
-            for cost_value in list(cost_item.CostValues):
-                tool.Ifc.run("cost.remove_cost_value", parent=cost_item, cost_value=cost_value)
+        remove_all_cost_values(tool, cost_item)
 
     rate_attrib = json.loads(selected_rate.attributes)
     if combine_desc:

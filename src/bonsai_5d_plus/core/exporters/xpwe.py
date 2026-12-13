@@ -40,6 +40,9 @@ will be implemented once the populated PweEPAR schema is confirmed from a sample
 import xml.etree.ElementTree as ET
 
 from ..formula import split_formula as _split_formula
+from ...tool.cost import get_cost_item_schedule as _schedule_of
+from ...tool.cost import get_rate_controller as _rate_controller
+from ...tool.cost import read_epu_cost_values
 
 
 # ---------------------------------------------------------------------------
@@ -75,36 +78,6 @@ def _is_chapter(item):
     return bool(_children(item))
 
 
-def _rate_controller(item):
-    """The Schedule-of-Rates cost item controlling this one, or None."""
-    for rel in (item.HasAssignments or []):
-        if rel.is_a("IfcRelAssignsToControl"):
-            ctrl = rel.RelatingControl
-            if ctrl.is_a("IfcCostItem"):
-                return ctrl
-    return None
-
-
-def _schedule_of(item):
-    """The IfcCostSchedule a cost item belongs to (walks up the nesting)."""
-    for rel in (item.HasAssignments or []):
-        if rel.is_a("IfcRelAssignsToControl") and rel.RelatingControl.is_a("IfcCostSchedule"):
-            return rel.RelatingControl
-    for rel in (item.Nests or []):
-        return _schedule_of(rel.RelatingObject)
-    return None
-
-
-def _applied(cv):
-    try:
-        v = cv.AppliedValue
-        if v is None:
-            return 0.0
-        return float(v.wrappedValue if hasattr(v, "wrappedValue") else v)
-    except Exception:
-        return 0.0
-
-
 def _unit_symbol(unit_entity):
     if unit_entity is None:
         return ""
@@ -118,37 +91,14 @@ def _unit_symbol(unit_entity):
     return str(getattr(unit_entity, "Name", "") or "")
 
 
-# IFC IfcCostValue.Category → XPWE incidence key.
-_CAT_TO_INC = {
-    "Labor": "labor",
-    "Equipment": "equipment",
-    "Material": "materials",
-    "Safety": "safety",
-}
-
-
 def _read_price(item):
-    """Read unit price, per-category incidences and unit from top-level CostValues.
+    """(prezzo, {labor, equipment, materials, safety}, unit symbol) of a price.
 
-    Returns (prezzo, {labor, equipment, materials, safety}, unit). SUM aggregators
-    (Category '*') on chapters are ignored. Incidence amounts are absolute
-    (currency), matching how the importer stored them.
+    Incidence amounts are absolute (currency), matching how the importer stored
+    them; all amounts are per one unit of measure (see read_epu_cost_values).
     """
-    prezzo = 0.0
-    inc = {"labor": 0.0, "equipment": 0.0, "materials": 0.0, "safety": 0.0}
-    unit = ""
-    for cv in (item.CostValues or []):
-        cat = getattr(cv, "Category", None)
-        if cat == "*":
-            continue
-        amount = _applied(cv)
-        prezzo += amount
-        if cat in _CAT_TO_INC:
-            inc[_CAT_TO_INC[cat]] += amount
-        if not unit:
-            ub = getattr(cv, "UnitBasis", None)
-            if ub is not None:
-                unit = _unit_symbol(ub.UnitComponent)
+    prezzo, inc, unit_entity = read_epu_cost_values(item)
+    unit = _unit_symbol(unit_entity)
     if unit == "1":
         unit = ""
     return round(prezzo, 6), inc, unit

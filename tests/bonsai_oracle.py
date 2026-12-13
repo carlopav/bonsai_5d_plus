@@ -57,21 +57,28 @@ def item_view(item):
         "unit_price": applied / ub if ub else applied,
         "quantity": quantity,
         "total": total,
+        "unit": _quantity_unit(item),
         "unit_symbol": _quantity_unit_symbol(item),
     }
+
+
+def _quantity_unit(item):
+    quantities = item.CostQuantities or []
+    if not quantities:
+        return None
+    # Falls back to the project unit for the quantity's type, like Bonsai.
+    return unit_util.get_property_unit(quantities[0], item.file)
 
 
 def _quantity_unit_symbol(item):
     quantities = item.CostQuantities or []
     if not quantities:
         return "-"
-    quantity = quantities[0]
     symbol = "-"
-    # Falls back to the project unit for the quantity's type, like Bonsai.
-    unit = unit_util.get_property_unit(quantity, item.file)
+    unit = _quantity_unit(item)
     if unit:
         symbol = unit_util.get_unit_symbol(unit)
-    if quantity.is_a("IfcQuantityCount"):
+    if quantities[0].is_a("IfcQuantityCount"):
         symbol = "U"
     return symbol
 

@@ -8,9 +8,9 @@ from . import data as _data
 from .data import (
     VALID_TYPES, MAX_DISPLAY,
     _collect_leaf_items, _build_unique_items, _collect_sor_items,
-    _compare_cost_items, _format_diffs, _copy_cost_values, _replace_cost_values,
+    _compare_cost_items, _format_diffs, _replace_cost_values,
 )
-from ....tool.cost import refresh_cost_ui
+from ....tool.cost import copy_cost_values, refresh_cost_ui
 
 try:
     from bonsai import tool as _bonsai_tool
@@ -243,8 +243,11 @@ class BoQToSoROperator(*_IfcOperatorBase):
                 "Name": source_item.Name or "",
                 "Identification": source_item.Identification or "",
                 "Description": source_item.Description or "",
+                # Marks a rate analysis; without it the copied analysis is
+                # read back as a plain price.
+                "ObjectType": source_item.ObjectType,
             })
-            _copy_cost_values(tool, source_item, new_item)
+            copy_cost_values(tool, source_item, new_item)
 
         refresh_cost_ui(tool)
         action = "Created" if _data._state["mode"] == "NEW" else "Updated"

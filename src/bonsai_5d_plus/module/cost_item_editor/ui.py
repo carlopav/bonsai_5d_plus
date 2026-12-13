@@ -8,7 +8,6 @@ import bpy
 from .operator import (
     COMPONENT_CATEGORIES,
     _get_totals,
-    _get_cost_schedule,
     _get_rate_value_and_unit,
     _DESCRIPTION_TEXT_NAME,
     _compute_partial_qty,
@@ -16,6 +15,7 @@ from .operator import (
 )
 from ...tool.cost import (
     get_rate_controller,
+    get_cost_item_schedule,
     get_rate_dependents,
     group_dependents_by_schedule,
     rate_dependent_diffs,
@@ -170,7 +170,7 @@ class CostItemEditorPanel(bpy.types.Panel):
                 file = tool.Ifc.get()
                 if file:
                     cost_item = file.by_id(ed.rate_analysis_target_ifc_id)
-                    schedule = _get_cost_schedule(cost_item)
+                    schedule = get_cost_item_schedule(cost_item)
                     if schedule:
                         name = schedule.Name or "—"
                         ptype = (schedule.PredefinedType or "").replace("NOTDEFINED", "").replace("USERDEFINED", "")

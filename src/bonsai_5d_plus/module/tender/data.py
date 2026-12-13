@@ -5,7 +5,14 @@
 
 import time as _time
 
-from ...tool.cost import PRICED_BOQ_TYPES
+from ...tool.cost import (
+    PRICED_BOQ_TYPES,
+    copy_cost_values,
+    get_item_quantity,
+    get_item_quantity_unit,
+    get_item_unit_price,
+    ifc_unit_to_str,
+)
 
 SOURCE_TYPES = {*PRICED_BOQ_TYPES, "UNPRICEDBILLOFQUANTITIES"}
 
@@ -47,25 +54,12 @@ def _get_schedules(predefined_type):
     return [s for s in file.by_type("IfcCostSchedule") if s.PredefinedType in types]
 
 
-def _get_applied_value(cost_item):
-    for cv in (cost_item.CostValues or []):
-        try:
-            v = cv.AppliedValue
-            if v is not None:
-                return float(v.wrappedValue if hasattr(v, "wrappedValue") else v)
-        except Exception:
-            pass
-    return 0.0
-
-
 def _get_quantity(cost_item):
-    """Returns (unit_label, quantity_value) from the first CostQuantity found."""
-    for q in (cost_item.CostQuantities or []):
-        for attr in ("AreaValue", "LengthValue", "VolumeValue", "WeightValue", "CountValue", "TimeValue"):
-            val = getattr(q, attr, None)
-            if val is not None:
-                return getattr(q, "Name", None) or attr.replace("Value", ""), float(val)
-    return "", 1.0
+    """(unit label, quantity) for the tender tables: the sum of the measurement
+    rows, an item with no quantity counting once."""
+    qty = get_item_quantity(cost_item)
+    unit = ifc_unit_to_str(get_item_quantity_unit(cost_item))
+    return unit, 1.0 if qty is None else float(qty)
 
 
 def _iter_leaves(schedule):
@@ -81,29 +75,6 @@ def _iter_leaves(schedule):
 
     for root in ifcopenshell.util.cost.get_root_cost_items(schedule):
         yield from _walk(root)
-
-
-def _copy_cost_value(tool_module, src_cv, dst_parent):
-    """Recursively copy a CostValue (and its Components) to dst_parent."""
-    dst_cv = tool_module.Ifc.run("cost.add_cost_value", parent=dst_parent)
-    attrs = {}
-    if src_cv.AppliedValue is not None:
-        try:
-            attrs["AppliedValue"] = float(
-                src_cv.AppliedValue.wrappedValue
-                if hasattr(src_cv.AppliedValue, "wrappedValue")
-                else src_cv.AppliedValue
-            )
-        except Exception:
-            pass
-    if src_cv.Category:
-        attrs["Category"] = src_cv.Category
-    if src_cv.ArithmeticOperator:
-        attrs["ArithmeticOperator"] = src_cv.ArithmeticOperator
-    if attrs:
-        tool_module.Ifc.run("cost.edit_cost_value", cost_value=dst_cv, attributes=attrs)
-    for component in (src_cv.Components or []):
-        _copy_cost_value(tool_module, component, dst_cv)
 
 
 def _copy_items(tool_module, source_schedule, target_schedule,
@@ -144,10 +115,9 @@ def _copy_items(tool_module, source_schedule, target_schedule,
         now_safety = inside_safety or _matches
 
         if not is_leaf:
-            for cv in (src.CostValues or []):
-                _copy_cost_value(tool_module, cv, dst)
+            copy_cost_values(tool_module, src, dst)
         elif discount_pct > 0.0:
-            base = _get_applied_value(src)
+            base = get_item_unit_price(src)
             if base != 0.0:
                 price = base if now_safety else base * factor
                 cv = tool_module.Ifc.run("cost.add_cost_value", parent=dst)
@@ -169,7 +139,7 @@ def _build_comparison(source_schedule, tender_schedules):
         if ident not in src_index:
             src_order.append(ident)
         unit, qty = _get_quantity(item)
-        pu = _get_applied_value(item)
+        pu = get_item_unit_price(item)
         src_index[ident] = {"name": item.Name or "", "unit": unit, "qty": qty,
                              "base_pu": pu, "base_total": qty * pu}
 
@@ -179,7 +149,7 @@ def _build_comparison(source_schedule, tender_schedules):
         for item in _iter_leaves(ts):
             ident = item.Identification or item.Name or ""
             _, qty = _get_quantity(item)
-            pu = _get_applied_value(item)
+            pu = get_item_unit_price(item)
             idx[ident] = {"pu": pu, "total": qty * pu}
         tender_indices.append({"name": ts.Name or f"#{ts.id()}", "index": idx})
 

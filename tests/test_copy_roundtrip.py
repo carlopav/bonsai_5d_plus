@@ -128,33 +128,45 @@ def test_duplicate_and_relink_rate_leaves_other_dependents_alone(ifc, fake_tool)
 # BoQ → SoR
 # ---------------------------------------------------------------------------
 
-_BOQ_TO_SOR_LOSSY = (
-    "_copy_cost_values copies AppliedValue/Category/ArithmeticOperator only: "
-    "Name, Description (component references) and UnitBasis are dropped")
-
-# Scenarios whose values carry nothing but AppliedValue/Category survive.
-_BOQ_TO_SOR_SURVIVES = {"no_quantity"}
-
-
-@pytest.mark.parametrize("scenario", [
-    pytest.param(s, marks=_xfail_if(s not in _BOQ_TO_SOR_SURVIVES, _BOQ_TO_SOR_LOSSY))
-    for s in fx.SCENARIOS
-])
-def test_boq_to_sor_copy_cost_values_is_lossless(scenario, ifc, fake_tool):
+@pytest.mark.parametrize("scenario", list(fx.SCENARIOS))
+def test_copy_cost_values_is_lossless(scenario, ifc, fake_tool):
+    """tool.copy_cost_values: BoQ→SoR (new items, and replace) and the tender
+    copy of chapter values."""
     source = fx.SCENARIOS[scenario](fake_tool)
     sor = fx.add_schedule(fake_tool, "SoR", "SCHEDULEOFRATES")
     target = fx.add_item(fake_tool, sor, source.Identification, source.Name)
     units_before = _unit_count(ifc)
 
-    boq_to_sor_data._copy_cost_values(fake_tool, source, target)
+    tc.copy_cost_values(fake_tool, source, target)
 
     assert fingerprint.diff(fingerprint.values(source), fingerprint.values(target)) == []
+    assert not {cv.id() for cv in source.CostValues} & {cv.id() for cv in target.CostValues}
     assert _unit_count(ifc) == units_before
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "the BoQ→SoR operator copies Name/Identification/Description but not "
-    "ObjectType, so a rate analysis lands in the SoR as a plain price"))
+def test_copy_cost_values_keeps_the_measure_type(ifc, fake_tool):
+    """A percentage stays a ratio: cost.edit_cost_value would make it money."""
+    item = fx.add_item(fake_tool, fx.add_schedule(fake_tool, "S", "SCHEDULEOFRATES"), "X", "X")
+    cv = fake_tool.Ifc.run("cost.add_cost_value", parent=item)
+    cv.AppliedValue = ifc.create_entity("IfcRatioMeasure", 0.15)
+    target = fx.add_item(fake_tool, fx.schedule_of(item), "Y", "Y")
+
+    tc.copy_cost_values(fake_tool, item, target)
+
+    assert target.CostValues[0].AppliedValue.is_a("IfcRatioMeasure")
+
+
+def test_boq_to_sor_replace_keeps_rate_analysis_marker(ifc, fake_tool):
+    source = fx.scenario_rate_analysis_own(fake_tool)
+    target = fx.scenario_fixed_single(fake_tool)
+    assert target.ObjectType != "RATE_ANALYSIS"
+
+    boq_to_sor_data._replace_cost_values(fake_tool, source, target)
+
+    assert target.ObjectType == "RATE_ANALYSIS"
+    assert fingerprint.diff(fingerprint.values(source), fingerprint.values(target)) == []
+
+
 def test_boq_to_sor_operator_keeps_rate_analysis_marker(ifc, fake_tool, monkeypatch):
     source = fx.scenario_rate_analysis_own(fake_tool)
     monkeypatch.setitem(boq_to_sor_data._state, "conflicts", [])
@@ -181,15 +193,7 @@ def _tender_copy(fake_tool, source_item, discount_pct):
     return tender, leaves[source_item.Identification]
 
 
-@pytest.mark.parametrize("scenario", [
-    pytest.param(s, marks=_xfail_if(
-        s in {"epu_flat_linked", "epu_remainder_linked"},
-        "the discounted price is computed from the first IfcCostValue only"
-    ) + _xfail_if(
-        s == "unit_basis_10",
-        "the discounted value is written without the source UnitBasis (per 10 m becomes per m)"))
-    for s in fx.SCENARIOS
-])
+@pytest.mark.parametrize("scenario", list(fx.SCENARIOS))
 def test_tender_discount_applies_to_the_whole_price(scenario, ifc, fake_tool):
     source = fx.SCENARIOS[scenario](fake_tool)
     _tender, copy = _tender_copy(fake_tool, source, discount_pct=10.0)

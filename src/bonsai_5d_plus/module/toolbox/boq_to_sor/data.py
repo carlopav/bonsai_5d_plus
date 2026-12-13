@@ -3,7 +3,12 @@
 #
 # This file is part of Bonsai5D+.  GNU GPL v3 or later.
 
-from ....tool.cost import PRICED_BOQ_TYPES
+from ....tool.cost import (
+    PRICED_BOQ_TYPES,
+    copy_cost_values,
+    get_item_unit_price,
+    remove_all_cost_values,
+)
 
 VALID_TYPES = {"UNPRICEDBILLOFQUANTITIES", *PRICED_BOQ_TYPES}
 MAX_DISPLAY = 10
@@ -25,14 +30,10 @@ _state = {
 
 
 def _get_applied_value(cost_item):
-    for cv in (cost_item.CostValues or []):
-        try:
-            v = cv.AppliedValue
-            if v is not None:
-                return float(v.wrappedValue if hasattr(v, "wrappedValue") else v)
-        except Exception:
-            pass
-    return None
+    """Unit price for comparing two items (None when unpriced), rounded so that
+    the same price summed from components and stored whole compare equal."""
+    price = get_item_unit_price(cost_item, default=None)
+    return None if price is None else round(price, 6)
 
 
 def _collect_leaf_items(schedule):
@@ -143,36 +144,13 @@ def _compare_cost_items(boq_item, sor_item):
     return diffs
 
 
-def _copy_cost_values(tool, source_item, target_item):
-    def copy_cv(source_cv, parent):
-        target_cv = tool.Ifc.run("cost.add_cost_value", parent=parent)
-        attrs = {}
-        if source_cv.AppliedValue is not None:
-            try:
-                attrs["AppliedValue"] = float(
-                    source_cv.AppliedValue.wrappedValue
-                    if hasattr(source_cv.AppliedValue, "wrappedValue")
-                    else source_cv.AppliedValue
-                )
-            except Exception:
-                pass
-        if source_cv.Category:
-            attrs["Category"] = source_cv.Category
-        if source_cv.ArithmeticOperator:
-            attrs["ArithmeticOperator"] = source_cv.ArithmeticOperator
-        if attrs:
-            tool.Ifc.run("cost.edit_cost_value", cost_value=target_cv, attributes=attrs)
-        for component in (source_cv.Components or []):
-            copy_cv(component, target_cv)
-
-    for source_cv in (source_item.CostValues or []):
-        copy_cv(source_cv, target_item)
-
-
 def _replace_cost_values(tool, source_item, target_item):
-    for cv in list(target_item.CostValues or []):
-        tool.Ifc.run("cost.remove_cost_value", parent=target_item, cost_value=cv)
-    _copy_cost_values(tool, source_item, target_item)
+    remove_all_cost_values(tool, target_item)
+    copy_cost_values(tool, source_item, target_item)
+    # The values decide whether the item is a rate analysis; keep the marker in step.
+    if target_item.ObjectType != source_item.ObjectType:
+        tool.Ifc.run("cost.edit_cost_item", cost_item=target_item,
+                     attributes={"ObjectType": source_item.ObjectType})
 
 
 _sor_cache: tuple = (0.0, None)  # (timestamp, result)
