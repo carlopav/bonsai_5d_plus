@@ -20,6 +20,10 @@ from ...tool.cost import (
     resync_rate_values,
     get_rate_controller,
     get_item_unit_price,
+    is_rate_analysis,
+    RATE_ANALYSIS_MARKER,
+    RA_OVERHEAD_CATEGORY,
+    RA_PROFIT_CATEGORY,
     remove_all_cost_values,
     unlink_from_rate,
     duplicate_and_relink_rate,
@@ -192,8 +196,8 @@ _QTY_VALUE_ATTR = {k: v['value_attr'] for k, v in QTY_TYPE_INFO.items()}
 _QTY_FROM_IFC   = QTY_FROM_IFC_CLASS
 
 _SAFETY_PCT_CAT = "Safety Percentage"
-_OVERHEAD_CAT = "Overhead"
-_PROFIT_CAT = "Profit"
+_OVERHEAD_CAT = RA_OVERHEAD_CATEGORY
+_PROFIT_CAT = RA_PROFIT_CATEGORY
 _ROUNDING_CAT = "Rounding"
 # The markup block doubles as the boundary between components that are subject to
 # markups and those already inclusive of them — see _write_analysis_values.
@@ -611,7 +615,7 @@ def _load_cost_item(context, item_id=None):
         ed.cost_value_mode = 'SUM'
         found = True
 
-    elif cost_item.ObjectType == "RATE_ANALYSIS":
+    elif is_rate_analysis(cost_item):
         ed.cost_value_mode = 'RATE_ANALYSIS'
 
         # Nested structure: one summary CV with sub-components
@@ -1155,7 +1159,7 @@ class RA_OT_ApplyToIfc(*_IfcOperatorBase):
 
         _write_cost_item_info(tool, cost_item, ed)
         remove_all_cost_values(tool, cost_item)
-        tool.Ifc.run("cost.edit_cost_item", cost_item=cost_item, attributes={"ObjectType": "RATE_ANALYSIS"})
+        tool.Ifc.run("cost.edit_cost_item", cost_item=cost_item, attributes={"ObjectType": RATE_ANALYSIS_MARKER})
         _, safety, sg, profit, _, _, final = _get_totals(ed)
 
         def _add_cv(name, category, amount):

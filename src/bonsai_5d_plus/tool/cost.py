@@ -566,6 +566,34 @@ def remove_cost_value_deep(tool, parent, cost_value):
             file.remove(unit_basis)
 
 
+RATE_ANALYSIS_MARKER = "RATE_ANALYSIS"   # IfcCostItem.ObjectType
+RA_OVERHEAD_CATEGORY = "Overhead"
+RA_PROFIT_CATEGORY = "Profit"
+
+
+def get_rate_analysis_lines(item):
+    """The rows of item's rate analysis: the Components of its one summary
+    value, or its CostValues in the flat layout of files written before the
+    summary value existed (June 2026)."""
+    values = list(item.CostValues or [])
+    if len(values) == 1 and values[0].Components:
+        return list(values[0].Components)
+    return values
+
+
+def is_rate_analysis(item):
+    """Whether item holds a rate analysis written by the Cost Item Editor.
+
+    The RATE_ANALYSIS marker alone is not enough: Bonsai and other tools
+    replace the values without knowing about it (e.g. linking the item to a
+    rate). The analysis must also still be there, recognised by its overhead
+    and profit rows, which the editor always writes, even at 0%."""
+    if getattr(item, "ObjectType", None) != RATE_ANALYSIS_MARKER:
+        return False
+    categories = {cv.Category for cv in get_rate_analysis_lines(item)}
+    return {RA_OVERHEAD_CATEGORY, RA_PROFIT_CATEGORY} <= categories
+
+
 def remove_all_cost_values(tool, item):
     """Remove all of item's CostValues (see remove_cost_value_deep).
 
@@ -574,7 +602,7 @@ def remove_all_cost_values(tool, item):
     after writing."""
     for cv in list(item.CostValues or []):
         remove_cost_value_deep(tool, item, cv)
-    if item.ObjectType == "RATE_ANALYSIS":
+    if item.ObjectType == RATE_ANALYSIS_MARKER:
         tool.Ifc.run("cost.edit_cost_item", cost_item=item, attributes={"ObjectType": None})
 
 
@@ -928,8 +956,8 @@ def unlink_from_rate(tool, item, copy_info=False):
         attrs.update({"Name": ctrl.Name, "Description": ctrl.Description})
     # ObjectType is what marks a rate analysis; without it the detached copy
     # keeps the analysis' nested cost values but is read back as a flat price.
-    if ctrl.ObjectType == "RATE_ANALYSIS" and item.ObjectType != "RATE_ANALYSIS":
-        attrs["ObjectType"] = "RATE_ANALYSIS"
+    if is_rate_analysis(ctrl) and item.ObjectType != RATE_ANALYSIS_MARKER:
+        attrs["ObjectType"] = RATE_ANALYSIS_MARKER
     if attrs:
         tool.Ifc.run("cost.edit_cost_item", cost_item=item, attributes=attrs)
     detach_shared_cost_values(tool, item)

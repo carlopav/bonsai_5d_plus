@@ -18,6 +18,7 @@ from .operator import (
 from ...tool.cost import (
     get_rate_controller,
     get_cost_item_schedule,
+    is_rate_analysis,
     get_rate_dependents,
     group_dependents_by_schedule,
     rate_dependent_diffs,
@@ -308,8 +309,8 @@ def _draw_cost_value_fixed(layout, context):
         return
 
     is_sum = item is not None and is_summary_cost_item(item)
-    is_rate_analysis = item is not None and item.ObjectType == "RATE_ANALYSIS"
-    if (is_sum or is_rate_analysis) and not ed.cost_value_fixed_drafting:
+    is_analysis = item is not None and is_rate_analysis(item)
+    if (is_sum or is_analysis) and not ed.cost_value_fixed_drafting:
         layout.operator(
             "cost_value.start_fixed_draft",
             text="Clear cost values and add new fixed cost value",
@@ -357,7 +358,7 @@ def _draw_rate_analysis(layout, context):
         layout.label(text="Use Sum to aggregate its children's costs instead.")
         return
 
-    is_applied = item is not None and item.ObjectType == "RATE_ANALYSIS"
+    is_applied = item is not None and is_rate_analysis(item)
     if not is_applied and not ed.rate_analysis_drafting:
         layout.operator("rate_analysis.start_draft", text="Clear cost values and add rate analysis", icon="ADD")
         return

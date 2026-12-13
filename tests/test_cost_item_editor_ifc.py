@@ -117,6 +117,43 @@ def test_rate_analysis_price_matches_bonsai_and_prints(case, ifc, fake_tool):
     assert printed == pytest.approx(data["stored_total"], abs=0.005)
 
 
+def _marked_item(tool, categories, nested):
+    """An item marked RATE_ANALYSIS whose rows have these categories, nested
+    under one summary value or flat (files written before June 2026)."""
+    epu = fx.add_schedule(tool, "EPU", "SCHEDULEOFRATES")
+    item = fx.add_item(tool, epu, "NP.01", "New price")
+    parent = item
+    if nested:
+        parent = tool.Ifc.run("cost.add_cost_value", parent=item)
+    for category in categories:
+        cv = tool.Ifc.run("cost.add_cost_value", parent=parent)
+        tool.Ifc.run("cost.edit_cost_value", cost_value=cv,
+                     attributes={"Category": category, "AppliedValue": 1.0})
+    tool.Ifc.run("cost.edit_cost_item", cost_item=item, attributes={"ObjectType": "RATE_ANALYSIS"})
+    return item
+
+
+@pytest.mark.parametrize("categories, nested, expected", [
+    pytest.param(["Labor", "Overhead", "Profit"], True, True, id="nested"),
+    pytest.param(["Labor", "Overhead", "Profit", "Rounding"], False, True, id="flat_legacy"),
+    pytest.param(["Overhead", "Profit"], True, True, id="markups_only"),
+    pytest.param(["Labor", "Material"], True, False, id="no_markups"),
+    pytest.param([None], False, False, id="plain_price"),
+])
+def test_is_rate_analysis_needs_the_marker_and_the_analysis(categories, nested, expected, ifc, fake_tool):
+    item = _marked_item(fake_tool, categories, nested)
+    assert tc.is_rate_analysis(item) is expected
+    item.ObjectType = None
+    assert tc.is_rate_analysis(item) is False
+
+
+def test_a_flat_legacy_analysis_still_loads_as_one(ifc, fake_tool):
+    item = _marked_item(fake_tool, ["Labor", "Overhead", "Profit"], nested=False)
+    _context, ed = _load(item)
+    assert ed.cost_value_mode == "RATE_ANALYSIS"
+    assert [c.category for c in ed.rate_analysis_components] == ["LABOR"]
+
+
 def test_rate_analysis_apply_warns_about_unmeasured_components(ifc, fake_tool):
     epu = fx.add_schedule(fake_tool, "EPU", "SCHEDULEOFRATES")
     item = fx.add_item(fake_tool, epu, "NP.01", "New price")

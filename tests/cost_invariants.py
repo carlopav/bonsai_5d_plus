@@ -140,6 +140,13 @@ def _rate_analyses(file):
         if item.ObjectType != "RATE_ANALYSIS":
             continue
         values = list(item.CostValues or [])
+        lines = values[0].Components if len(values) == 1 and values[0].Components else values
+        if not {"Overhead", "Profit"} <= {cv.Category for cv in lines}:
+            # The values were replaced by something unaware of the marker (e.g.
+            # Bonsai linking the item to a rate): the add-on ignores the marker.
+            out.append(Issue("warning", "rate-analysis-stale-marker", item.id(),
+                             f"{item.Identification}: marked RATE_ANALYSIS but holds no analysis"))
+            continue
         if len(values) != 1 or not values[0].Components:
             out.append(Issue("error", "rate-analysis-layout", item.id(),
                              f"{item.Identification}: marked RATE_ANALYSIS but not one summary "

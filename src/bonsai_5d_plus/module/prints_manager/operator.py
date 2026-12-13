@@ -12,6 +12,7 @@ import bpy
 from ...tool.cost import ifc_unit_to_str as _ifc_unit_to_str
 from ...tool.cost import parse_cost_value_ref
 from ...tool.cost import PRICED_BOQ_TYPES
+from ...tool.cost import is_rate_analysis
 from ...tool.cost import hierarchy_code_map as _compute_hierarchy_map
 from ...tool.cost import max_hierarchy_level as _max_hierarchy_level
 from ...tool.cost import get_cost_item_schedule as _schedule_of
@@ -703,14 +704,12 @@ _PCT_RE = _re.compile(r"(\d+(?:\.\d+)?)\s*%")
 
 
 def has_rate_analysis(cost_item):
-    """Return True if this IfcCostItem was processed by the Rate Analysis editor.
-
-    Detection relies on ObjectType == "RATE_ANALYSIS", written by
-    RA_OT_ApplyToIfc when the user applies an analysis.  This avoids false
-    positives from prezzario items that happen to carry Labor/Material
+    """Return True if this IfcCostItem holds an analysis written by the Rate
+    Analysis editor (see tool.cost.is_rate_analysis). Relying on the editor's
+    marker avoids false positives from prezzario items that carry Labor/Material
     category CostValues as incidence breakdowns.
     """
-    return getattr(cost_item, "ObjectType", None) == "RATE_ANALYSIS"
+    return is_rate_analysis(cost_item)
 
 
 def _ra_read_pct(name):

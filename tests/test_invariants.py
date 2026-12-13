@@ -103,41 +103,49 @@ def _editor_apply_fixed(tool, item):
     fx.write_fixed(tool, item, [{"unit_price": 10.0}])
 
 
-_LEAVES_COMPONENTS = ("removes the summary value with cost.remove_cost_value, which "
-                      "does not remove its Components")
-_KEEPS_MARKER = ("replaces the values but keeps ObjectType RATE_ANALYSIS: the editor and the "
-                 "rate-analysis print then read a plain price as an analysis")
-_UPSTREAM = "upstream assign_cost_value removes the item's own values the same way"
+_UPSTREAM = ("upstream assign_cost_value removes the item's own values with cost.remove_cost_value, "
+             "which does not remove their Components (IfcOpenShell #10540, fix in PR #10541)")
 
-# name → (remover, orphan-components bug, stale-marker bug); None = no bug.
+# name → (remover, orphan-components bug or None, whether it clears the marker).
+# Bonsai doesn't know the add-on's RATE_ANALYSIS marker, so it leaves it: by
+# design, is_rate_analysis then sees no analysis and ignores it.
 REMOVERS = {
-    "tool.cost.remove_all_cost_values": (_remove_all, None, None),
-    "boq_to_sor._replace_cost_values": (_boq_to_sor_replace, None, None),
-    "tender: Enter Offered Prices": (_tender_offered_prices, None, None),
-    "Bonsai assign_cost_value (link to a rate)": (_link_to_a_rate, _UPSTREAM, _KEEPS_MARKER),
-    "editor: Apply Fixed": (_editor_apply_fixed, None, None),
+    "tool.cost.remove_all_cost_values": (_remove_all, None, True),
+    "boq_to_sor._replace_cost_values": (_boq_to_sor_replace, None, True),
+    "tender: Enter Offered Prices": (_tender_offered_prices, None, True),
+    "Bonsai assign_cost_value (link to a rate)": (_link_to_a_rate, _UPSTREAM, False),
+    "editor: Apply Fixed": (_editor_apply_fixed, None, True),
 }
 
 
-def _remover_cases(bug_index):
-    for name, entry in REMOVERS.items():
-        reason = entry[bug_index]
-        marks = [pytest.mark.xfail(strict=True, reason=reason)] if reason else []
+def _remover_cases():
+    for name, (_remover, bug, _clears) in REMOVERS.items():
+        marks = [pytest.mark.xfail(strict=True, reason=bug)] if bug else []
         yield pytest.param(name, marks=marks)
 
 
-@pytest.mark.parametrize("remover", list(_remover_cases(1)))
+@pytest.mark.parametrize("remover", list(_remover_cases()))
 def test_replacing_a_rate_analysis_leaves_no_orphan_components(remover, ifc, fake_tool):
     item = fx.scenario_rate_analysis_own(fake_tool)
     REMOVERS[remover][0](fake_tool, item)
     assert "orphan-cost-value" not in _codes(inv.check(ifc))
 
 
-@pytest.mark.parametrize("remover", list(_remover_cases(2)))
-def test_replacing_a_rate_analysis_clears_the_marker(remover, ifc, fake_tool):
+@pytest.mark.parametrize("remover", list(REMOVERS))
+def test_replacing_a_rate_analysis_is_no_longer_read_as_one(remover, ifc, fake_tool):
+    from bonsai_5d_plus.module.prints_manager import operator as prints_op
+
     item = fx.scenario_rate_analysis_own(fake_tool)
     REMOVERS[remover][0](fake_tool, item)
-    assert "rate-analysis-layout" not in _codes(inv.check(ifc))
+
+    assert not tc.is_rate_analysis(item)
+    assert not prints_op.has_rate_analysis(item)
+    context = fx.editor_context(item.id())
+    ed_op._load_cost_item(context, item.id())
+    assert context.scene.bonsai5d_cost_editor.cost_value_mode != "RATE_ANALYSIS"
+    assert inv.errors(inv.check(ifc)) == []
+    expected = [] if REMOVERS[remover][2] else ["rate-analysis-stale-marker"]
+    assert [c for c in _codes(inv.check(ifc)) if c.startswith("rate-analysis")] == expected
 
 
 # ---------------------------------------------------------------------------
