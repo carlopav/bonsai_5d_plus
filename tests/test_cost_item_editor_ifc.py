@@ -117,6 +117,75 @@ def test_rate_analysis_price_matches_bonsai_and_prints(case, ifc, fake_tool):
     assert printed == pytest.approx(data["stored_total"], abs=0.005)
 
 
+# ---------------------------------------------------------------------------
+# Issue #12: a description open in the Text Editor when another item is loaded
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def description_editing(ifc, fake_tool, monkeypatch):
+    """Two items; the first loaded with its description open in the Text
+    Editor and edited to "edited". Returns (context, ed, first, second, timers)."""
+    import bpy
+
+    monkeypatch.setattr(ed_op, "_close_text_editor", lambda context: None)
+    monkeypatch.setattr(ed_op, "_open_text_editor", lambda context, text: None)
+    timers = []
+    monkeypatch.setattr(bpy.app.timers, "register", lambda cb, **kw: timers.append(cb))
+
+    epu = fx.add_schedule(fake_tool, "EPU", "SCHEDULEOFRATES")
+    first = fx.add_item(fake_tool, epu, "A.01", "First")
+    second = fx.add_item(fake_tool, epu, "A.02", "Second")
+    first.Description, second.Description = "first", "second"
+    context, ed = _load(first)
+    ed_op.RA_OT_EditDescription.execute(make_operator(ed_op.RA_OT_EditDescription), context)
+    bpy.data.texts[ed_op._DESCRIPTION_TEXT_NAME]._lines = ["edited"]
+    yield context, ed, first, second, timers
+    ed_op._remove_description_text()
+
+
+def test_loading_another_item_hands_the_open_description_over(description_editing):
+    context, ed, first, second, timers = description_editing
+    ed_op._load_cost_item(context, second.id())
+
+    assert not ed.rate_analysis_editing_description       # the Apply button is gone
+    assert ed.rate_analysis_item_description == "second"   # the new item is loaded
+    assert first.Description == "first"                   # nothing written yet
+    assert len(timers) == 1                                # the dialog is on its way
+
+
+def test_reloading_the_same_item_keeps_editing(description_editing):
+    context, ed, first, _second, timers = description_editing
+    ed_op._load_cost_item(context, first.id())
+    assert ed.rate_analysis_editing_description
+    assert timers == []
+
+
+@pytest.mark.parametrize("action, expected", [("APPLY", "edited"), ("DISCARD", "first")])
+def test_pending_description_dialog(action, expected, description_editing):
+    import bpy
+
+    context, _ed, first, second, _timers = description_editing
+    ed_op._load_cost_item(context, second.id())
+    op = make_operator(ed_op.RA_OT_PendingDescription)
+    op.item_id, op.original, op.action = first.id(), "first", action
+    op._execute(context)
+
+    assert first.Description == expected
+    assert second.Description == "second"
+    assert ed_op._DESCRIPTION_TEXT_NAME not in bpy.data.texts
+
+
+def test_pending_description_without_changes_just_tidies_up(description_editing):
+    import bpy
+
+    context, _ed, first, _second, _timers = description_editing
+    bpy.data.texts[ed_op._DESCRIPTION_TEXT_NAME]._lines = ["first"]
+    op = make_operator(ed_op.RA_OT_PendingDescription)
+    op.item_id, op.original = first.id(), "first"
+    assert op.invoke(context, None) == {'CANCELLED'}
+    assert ed_op._DESCRIPTION_TEXT_NAME not in bpy.data.texts
+
+
 def _marked_item(tool, categories, nested):
     """An item marked RATE_ANALYSIS whose rows have these categories, nested
     under one summary value or flat (files written before June 2026)."""

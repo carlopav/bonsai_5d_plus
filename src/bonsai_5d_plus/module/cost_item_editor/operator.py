@@ -256,6 +256,31 @@ def _remove_description_text():
         bpy.data.texts.remove(bpy.data.texts[_DESCRIPTION_TEXT_NAME])
 
 
+def _hand_over_open_description(ed):
+    """Another cost item is being loaded while the current one's description
+    is open in the Text Editor (issue #12). Without this its text would be lost,
+    or applied to the newly loaded item. Instead the editor stops editing, and
+    a dialog asks whether to apply the text to the item it belongs to.
+
+    The dialog runs from a timer: this may be called from the auto-load
+    handler, which can't open dialogs or close windows."""
+    item_id = ed.rate_analysis_target_ifc_id
+    original = ed.rate_analysis_item_description
+    ed.rate_analysis_editing_description = False
+
+    def _cb():
+        try:
+            bpy.ops.rate_analysis.pending_description(
+                "INVOKE_DEFAULT", item_id=item_id, original=original)
+        except Exception:
+            pass
+        return None
+    try:
+        bpy.app.timers.register(_cb, first_interval=0.01)
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------------------
 # IFC helpers
 # ---------------------------------------------------------------------------
@@ -599,6 +624,9 @@ def _load_cost_item(context, item_id=None):
         item_id = context.scene.BIMCostProperties.active_cost_item.ifc_definition_id
     cost_item = file.by_id(item_id)
     ed = context.scene.bonsai5d_cost_editor
+
+    if ed.rate_analysis_editing_description and ed.rate_analysis_target_ifc_id != cost_item.id():
+        _hand_over_open_description(ed)
 
     _reset_analysis_draft(ed, reset_unit=True)
     _reset_fixed_draft(ed)
@@ -1073,6 +1101,62 @@ class RA_OT_CancelDescription(bpy.types.Operator):
         _close_text_editor(context)
         context.scene.bonsai5d_cost_editor.rate_analysis_editing_description = False
         return {'FINISHED'}
+
+
+class RA_OT_PendingDescription(*_IfcOperatorBase):
+    """Apply or discard a description left open in the Text Editor when
+    another cost item was loaded (see _hand_over_open_description)."""
+    bl_idname = "rate_analysis.pending_description"
+    bl_label = "Unapplied description"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    item_id: bpy.props.IntProperty(default=0, options={'HIDDEN'})
+    original: bpy.props.StringProperty(default="", options={'HIDDEN', 'SKIP_SAVE'})
+    action: bpy.props.EnumProperty(
+        items=[
+            ('APPLY', "Apply it to that item", "Write the text to that cost item's description"),
+            ('DISCARD', "Discard it", "Close the Text Editor and lose the changes"),
+        ],
+        default='APPLY',
+    )
+
+    def _item(self):
+        from bonsai import tool
+        try:
+            return tool.Ifc.get().by_id(self.item_id)
+        except Exception:
+            return None
+
+    def invoke(self, context, event):
+        text = bpy.data.texts.get(_DESCRIPTION_TEXT_NAME)
+        if text is None:
+            return {'CANCELLED'}
+        if self._item() is None or text.as_string() == self.original:
+            # Nothing to apply: just tidy up.
+            _remove_description_text()
+            _close_text_editor(context)
+            return {'CANCELLED'}
+        return context.window_manager.invoke_props_dialog(self, width=420)
+
+    def draw(self, context):
+        item = self._item()
+        label = f"{item.Identification or ''} {item.Name or ''}".strip() if item else "?"
+        layout = self.layout
+        layout.label(text=f"The description of {label} was being edited", icon="ERROR")
+        layout.label(text="and has not been applied.")
+        layout.prop(self, "action", expand=True)
+
+    def _execute(self, context):
+        from bonsai import tool
+        text = bpy.data.texts.get(_DESCRIPTION_TEXT_NAME)
+        item = self._item()
+        if self.action == 'APPLY' and text is not None and item is not None:
+            tool.Ifc.run("cost.edit_cost_item", cost_item=item,
+                         attributes={"Description": text.as_string() or None})
+            refresh_cost_ui(tool)
+            self.report({'INFO'}, f"Description applied to {item.Identification or item.Name or item.id()}")
+        _remove_description_text()
+        _close_text_editor(context)
 
 
 class RA_OT_SyncItemInfo(*_IfcOperatorBase):
@@ -1845,6 +1929,7 @@ classes = [
     RA_OT_EditDescription,
     RA_OT_ApplyDescription,
     RA_OT_CancelDescription,
+    RA_OT_PendingDescription,
     RA_OT_SyncItemInfo,
     RA_OT_ApplyItemInfo,
     RA_OT_ApplyToIfc,

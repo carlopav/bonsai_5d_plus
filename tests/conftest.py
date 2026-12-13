@@ -170,6 +170,8 @@ def _install_bpy_stub():
         def new(self, name):
             text = types.SimpleNamespace(name=name, _lines=[""])
             text.as_string = lambda: "\n".join(text._lines)
+            text.write = lambda s: setattr(text, "_lines", (text.as_string() + s).split("\n"))
+            text.cursor_set = lambda *a, **k: None
             self[name] = text
             return text
 

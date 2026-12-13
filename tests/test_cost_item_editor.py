@@ -118,6 +118,7 @@ def _make_editor_state():
         rate_analysis_item_identification="",
         rate_analysis_item_name="",
         rate_analysis_item_description="",
+        rate_analysis_editing_description=False,
         cost_value_mode="",
         cost_quantities=_Collection(),
         cost_quantities_active_index=0,
