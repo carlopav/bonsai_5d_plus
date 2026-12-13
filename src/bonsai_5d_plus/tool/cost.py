@@ -189,7 +189,7 @@ def get_or_create_unit_entity(file, unit_str):
         # TODO: replace the hand-built unit below with
         # ifcopenshell.api.unit.add_conversion_based_unit(file, name=name) once
         # IfcOpenShell reuses the project's base IfcSIUnit instead of adding a
-        # new one each time. Not reported upstream yet. (The quintal would also
+        # new one each time: IfcOpenShell issue #10542, PR #10543. (The quintal would also
         # need adding to util.unit's tables: accepted as is.)
         base_si = _get_or_create_si_unit(file, base_type, base_name, base_prefix)
         dims = _make_dimensional_exponents(file, unit_type)
