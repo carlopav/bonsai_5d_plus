@@ -254,7 +254,10 @@ def write_rate_analysis(tool, item, components, safety_pct=0.0, overhead_pct=15.
             comp.source_identification = source.Identification or ""
     op = make_operator(ed_op.RA_OT_ApplyToIfc)
     op._execute(context)
-    assert not op.reports, op.reports
+    # The only report Apply may give is the warning about qty-0 lines, and only
+    # when the draft has some.
+    expected = [({"WARNING"},)] if ed_op._unmeasured_components(ed) else []
+    assert [(level,) for level, _ in op.reports] == expected, op.reports
     return ed
 
 

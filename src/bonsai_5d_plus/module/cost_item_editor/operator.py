@@ -282,6 +282,24 @@ def _get_rate_current_value(file, source_ifc_id):
     return _get_rate_value_and_unit(file, source_ifc_id)[0]
 
 
+UNMEASURED_COMPONENT_WARNING = (
+    "Lines with quantity 0 keep no unit price in the IFC file: it is lost on reload"
+)
+
+
+def _unmeasured_components(ed):
+    """Free-form components with quantity 0 and a unit price.
+
+    A line is stored as its total (qty × unit price) over a UnitBasis of qty, so
+    with qty 0 its unit price cannot be read back. Linked components are not
+    affected: their price is re-read from the source rate.
+    """
+    return [
+        c for c in ed.rate_analysis_components
+        if not c.qty and c.unit_price and not c.source_ifc_id
+    ]
+
+
 def _get_totals(ed):
     """Rate-analysis totals, following the Italian "nuovo prezzo" worksheet.
 
@@ -1203,6 +1221,11 @@ class RA_OT_ApplyToIfc(*_IfcOperatorBase):
         refresh_cost_ui(tool)
         if get_rate_dependents(cost_item):
             schedule_propagate_popup(cost_item.id())
+
+        unmeasured = _unmeasured_components(ed)
+        if unmeasured:
+            names = ", ".join(c.description or "(unnamed)" for c in unmeasured)
+            self.report({'WARNING'}, f"{UNMEASURED_COMPONENT_WARNING}: {names}")
 
 
 class CV_OT_ApplySum(*_IfcOperatorBase):

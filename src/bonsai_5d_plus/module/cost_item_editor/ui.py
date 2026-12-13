@@ -9,6 +9,8 @@ from .operator import (
     COMPONENT_CATEGORIES,
     _get_totals,
     _get_rate_value_and_unit,
+    _unmeasured_components,
+    UNMEASURED_COMPONENT_WARNING,
     _DESCRIPTION_TEXT_NAME,
     _compute_partial_qty,
     _unit_display_label,
@@ -377,6 +379,9 @@ def _draw_rate_analysis(layout, context):
         ed, "rate_analysis_active_index",
         rows=5,
     )
+
+    if _unmeasured_components(ed):
+        body.label(text=UNMEASURED_COMPONENT_WARNING, icon="ERROR")
 
     comps = ed.rate_analysis_components
     idx = ed.rate_analysis_active_index

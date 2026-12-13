@@ -72,8 +72,9 @@ def _rate_analysis_cases(f, tool, epu):
 _RA_CASES = ["standard", "no_safety", "no_markups", "all_inclusive", "unmeasured_component"]
 _RA_KNOWN = {
     "unmeasured_component": (
-        "a component with qty 0 is stored as line total 0 with UnitBasis 0: its unit "
-        "price is not in the file, so it reloads as 0"),
+        "by design (backward compatible format): a component with qty 0 is stored as "
+        "line total 0 with UnitBasis 0, so its unit price reloads as 0; the editor "
+        "warns about it instead"),
 }
 
 
@@ -114,6 +115,33 @@ def test_rate_analysis_price_matches_bonsai_and_prints(case, ifc, fake_tool):
     printed = (sum(c["line_total"] for c in data["components"])
                + data["safety"] + data["overhead"] + data["profit"] + data["rounding"])
     assert printed == pytest.approx(data["stored_total"], abs=0.005)
+
+
+def test_rate_analysis_apply_warns_about_unmeasured_components(ifc, fake_tool):
+    epu = fx.add_schedule(fake_tool, "EPU", "SCHEDULEOFRATES")
+    item = fx.add_item(fake_tool, epu, "NP.01", "New price")
+    ed = fx.write_rate_analysis(fake_tool, item, unit_entity=fx.unit(ifc, "mq"),
+                                **_rate_analysis_cases(ifc, fake_tool, epu)["unmeasured_component"])
+    assert [c.description for c in ed_op._unmeasured_components(ed)] == ["Helper (to be measured)"]
+
+    context, loaded = _load(item)
+    assert ed_op._unmeasured_components(loaded) == []   # price already lost on reload
+    extra = loaded.rate_analysis_components.add()
+    extra.description, extra.qty, extra.unit_price = "Scaffold", 0.0, 7.0
+    op = make_operator(ed_op.RA_OT_ApplyToIfc)
+    op._execute(context)
+    ((level, message),) = op.reports
+    assert level == {"WARNING"}
+    assert message.startswith(ed_op.UNMEASURED_COMPONENT_WARNING)
+
+
+def test_unmeasured_warning_skips_linked_and_unpriced_components(ifc, fake_tool):
+    context = fx.editor_context(0)
+    ed = context.scene.bonsai5d_cost_editor
+    for qty, price, source in [(0.0, 0.0, 0), (0.0, 5.0, 42), (1.0, 5.0, 0), (0.0, 5.0, 0)]:
+        c = ed.rate_analysis_components.add()
+        c.qty, c.unit_price, c.source_ifc_id = qty, price, source
+    assert ed_op._unmeasured_components(ed) == [ed.rate_analysis_components[3]]
 
 
 def test_rate_analysis_apply_reshares_values_with_dependents(ifc, fake_tool):
