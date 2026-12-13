@@ -164,6 +164,12 @@ def get_or_create_unit_entity(file, unit_str):
         for u in file.by_type("IfcConversionBasedUnit"):
             if u.UnitType == unit_type and (u.Name or "").lower() == name:
                 return u
+        # TODO: replace the hand-built unit below with
+        # ifcopenshell.api.unit.add_conversion_based_unit(file, name=name) once
+        # IfcOpenShell (1) reuses the project's base IfcSIUnit instead of adding a
+        # new one each time, and (2) knows square/cubic decimetre and centimetre
+        # and quintal in util.unit's si_conversions, imperial_types and
+        # unit_symbols. Not reported upstream yet.
         base_si = _get_or_create_si_unit(file, base_type, base_name, base_prefix)
         dims = _make_dimensional_exponents(file, unit_type)
         conversion_factor = file.create_entity(
