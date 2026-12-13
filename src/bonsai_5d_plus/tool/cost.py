@@ -57,27 +57,33 @@ _UNIT_TO_SI_DESCRIPTOR = {
 # Area sub-multiples MUST be conversion units, not prefixed IfcSIUnit: ifcopenshell
 # applies an SI prefix linearly even to SQUARE_METRE, so SQUARE_METRE+CENTI would
 # wrongly scale to 0.01 m² instead of 0.0001 m².
+#
+# Names follow the IFC convention ifcopenshell uses for conversion based units
+# (lowercase words: "hour", "litre", ...), so that ifcopenshell.util.unit finds
+# them, e.g. get_unit_symbol, which ifc5d uses for quantity units. Files written
+# before 2026-12 have uppercase names ("HOUR"): units are matched by name
+# ignoring case, so they are still reused.
 _UNIT_TO_CONVERSION_DESCRIPTOR = {
-    "h":   ("TIMEUNIT", "HOUR",   3600.0, "TIMEUNIT", "SECOND", None),
-    "ore": ("TIMEUNIT", "HOUR",   3600.0, "TIMEUNIT", "SECOND", None),
-    "ora": ("TIMEUNIT", "HOUR",   3600.0, "TIMEUNIT", "SECOND", None),
-    "min": ("TIMEUNIT", "MINUTE",   60.0, "TIMEUNIT", "SECOND", None),
+    "h":   ("TIMEUNIT", "hour",   3600.0, "TIMEUNIT", "SECOND", None),
+    "ore": ("TIMEUNIT", "hour",   3600.0, "TIMEUNIT", "SECOND", None),
+    "ora": ("TIMEUNIT", "hour",   3600.0, "TIMEUNIT", "SECOND", None),
+    "min": ("TIMEUNIT", "minute",   60.0, "TIMEUNIT", "SECOND", None),
     # Area sub-multiples (relative to SQUARE_METRE)
-    "dm2": ("AREAUNIT", "SQUARE_DECIMETRE",  0.01,   "AREAUNIT", "SQUARE_METRE", None),
-    "dmq": ("AREAUNIT", "SQUARE_DECIMETRE",  0.01,   "AREAUNIT", "SQUARE_METRE", None),
-    "dm²": ("AREAUNIT", "SQUARE_DECIMETRE",  0.01,   "AREAUNIT", "SQUARE_METRE", None),
-    "cm2": ("AREAUNIT", "SQUARE_CENTIMETRE", 0.0001, "AREAUNIT", "SQUARE_METRE", None),
-    "cmq": ("AREAUNIT", "SQUARE_CENTIMETRE", 0.0001, "AREAUNIT", "SQUARE_METRE", None),
-    "cm²": ("AREAUNIT", "SQUARE_CENTIMETRE", 0.0001, "AREAUNIT", "SQUARE_METRE", None),
+    "dm2": ("AREAUNIT", "square decimetre",  0.01,   "AREAUNIT", "SQUARE_METRE", None),
+    "dmq": ("AREAUNIT", "square decimetre",  0.01,   "AREAUNIT", "SQUARE_METRE", None),
+    "dm²": ("AREAUNIT", "square decimetre",  0.01,   "AREAUNIT", "SQUARE_METRE", None),
+    "cm2": ("AREAUNIT", "square centimetre", 0.0001, "AREAUNIT", "SQUARE_METRE", None),
+    "cmq": ("AREAUNIT", "square centimetre", 0.0001, "AREAUNIT", "SQUARE_METRE", None),
+    "cm²": ("AREAUNIT", "square centimetre", 0.0001, "AREAUNIT", "SQUARE_METRE", None),
     # Volume sub-multiples (relative to CUBIC_METRE; same reason as area above)
-    "l":   ("VOLUMEUNIT", "LITRE",            0.001, "VOLUMEUNIT", "CUBIC_METRE", None),
-    "dmc": ("VOLUMEUNIT", "CUBIC_DECIMETRE",  0.001, "VOLUMEUNIT", "CUBIC_METRE", None),
-    "cmc": ("VOLUMEUNIT", "CUBIC_CENTIMETRE", 1e-6,  "VOLUMEUNIT", "CUBIC_METRE", None),
+    "l":   ("VOLUMEUNIT", "litre",            0.001, "VOLUMEUNIT", "CUBIC_METRE", None),
+    "dmc": ("VOLUMEUNIT", "cubic decimetre",  0.001, "VOLUMEUNIT", "CUBIC_METRE", None),
+    "cmc": ("VOLUMEUNIT", "cubic centimetre", 1e-6,  "VOLUMEUNIT", "CUBIC_METRE", None),
     # Mass: 1 quintal = 100 kg
-    "q":        ("MASSUNIT", "QUINTAL", 100.0, "MASSUNIT", "GRAM", "KILO"),
-    "quintale": ("MASSUNIT", "QUINTAL", 100.0, "MASSUNIT", "GRAM", "KILO"),
-    "quintali": ("MASSUNIT", "QUINTAL", 100.0, "MASSUNIT", "GRAM", "KILO"),
-    "100 kg":   ("MASSUNIT", "QUINTAL", 100.0, "MASSUNIT", "GRAM", "KILO"),
+    "q":        ("MASSUNIT", "quintal", 100.0, "MASSUNIT", "GRAM", "KILO"),
+    "quintale": ("MASSUNIT", "quintal", 100.0, "MASSUNIT", "GRAM", "KILO"),
+    "quintali": ("MASSUNIT", "quintal", 100.0, "MASSUNIT", "GRAM", "KILO"),
+    "100 kg":   ("MASSUNIT", "quintal", 100.0, "MASSUNIT", "GRAM", "KILO"),
 }
 
 # UnitType → IfcDimensionalExponents tuple
@@ -99,7 +105,7 @@ for _abbr, _desc in _UNIT_TO_SI_DESCRIPTOR.items():
 
 _CONVERSION_NAME_TO_ABBR = {}
 for _abbr, (_, _name, *_) in _UNIT_TO_CONVERSION_DESCRIPTOR.items():
-    if _name not in _CONVERSION_NAME_TO_ABBR:
+    if _name not in _CONVERSION_NAME_TO_ABBR:   # keyed lowercase, see above
         _CONVERSION_NAME_TO_ABBR[_name] = _abbr
 
 
@@ -111,7 +117,7 @@ def ifc_unit_to_str(unit_entity):
         key = (unit_entity.UnitType, unit_entity.Name, unit_entity.Prefix or None)
         return _SI_DESCRIPTOR_TO_ABBR.get(key, str(unit_entity.Name or ""))
     if unit_entity.is_a("IfcConversionBasedUnit"):
-        name = (getattr(unit_entity, "Name", None) or "").upper()
+        name = (getattr(unit_entity, "Name", None) or "").lower()
         return _CONVERSION_NAME_TO_ABBR.get(name, str(getattr(unit_entity, "Name", None) or ""))
     return str(getattr(unit_entity, "Name", None) or "")
 
@@ -156,7 +162,7 @@ def get_or_create_unit_entity(file, unit_str):
     if conv_desc:
         unit_type, name, factor, base_type, base_name, base_prefix = conv_desc
         for u in file.by_type("IfcConversionBasedUnit"):
-            if u.UnitType == unit_type and (u.Name or "").upper() == name:
+            if u.UnitType == unit_type and (u.Name or "").lower() == name:
                 return u
         base_si = _get_or_create_si_unit(file, base_type, base_name, base_prefix)
         dims = _make_dimensional_exponents(file, unit_type)

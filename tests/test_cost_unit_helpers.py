@@ -9,6 +9,8 @@ creates units runs on a real ifcopenshell file (the `ifc` fixture)."""
 
 import types
 
+import pytest
+
 from bonsai_5d_plus.tool import cost as cost_tool
 
 
@@ -193,3 +195,31 @@ def test_ifc_quantity_type_from_unit_defaults_to_count():
     assert cost_tool.ifc_quantity_type_from_unit(None) == ("IfcQuantityCount", "CountValue")
     userdefined = _FakeUnit(2, "USERDEFINED", "cad", ifc_class="IfcContextDependentUnit")
     assert cost_tool.ifc_quantity_type_from_unit(userdefined) == ("IfcQuantityCount", "CountValue")
+
+
+# ---------------------------------------------------------------------------
+# Conversion based units follow ifcopenshell's naming (issue #14)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text, symbol", [("Ore", "hr"), ("min", "min"), ("l", "L")])
+def test_conversion_units_get_a_symbol_from_ifcopenshell(text, symbol, ifc):
+    """ifc5d prints a quantity's unit with get_unit_symbol, which only knows
+    the IFC-convention names ("hour"); "HOUR" came out as "?"."""
+    import ifcopenshell.util.unit
+
+    unit = cost_tool.get_or_create_unit_entity(ifc, text)
+    assert ifcopenshell.util.unit.get_unit_symbol(unit) == symbol
+
+
+def test_an_uppercase_unit_of_an_older_file_is_reused(ifc):
+    old = cost_tool.get_or_create_unit_entity(ifc, "h")
+    old.Name = "HOUR"   # as written before 2026-12
+    assert cost_tool.get_or_create_unit_entity(ifc, "ore") == old
+    assert len(ifc.by_type("IfcConversionBasedUnit")) == 1
+
+
+@pytest.mark.parametrize("name", ["hour", "HOUR"])
+def test_ifc_unit_to_str_reads_both_spellings(name, ifc):
+    unit = cost_tool.get_or_create_unit_entity(ifc, "h")
+    unit.Name = name
+    assert cost_tool.ifc_unit_to_str(unit) == "h"
