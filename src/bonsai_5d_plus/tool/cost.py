@@ -550,14 +550,20 @@ def remove_cost_value_deep(tool, parent, cost_value):
     with other items, such as a rate's values on its CME items, is only taken
     off `parent`."""
     file = tool.Ifc.get()
-    unit_basis = None
+    unit_basis_id = 0
     if file.get_total_inverses(cost_value) == 1:
         for component in list(cost_value.Components or []):
             remove_cost_value_deep(tool, cost_value, component)
-        unit_basis = cost_value.UnitBasis
+        if cost_value.UnitBasis is not None:
+            unit_basis_id = cost_value.UnitBasis.id()
     tool.Ifc.run("cost.remove_cost_value", parent=parent, cost_value=cost_value)
-    if unit_basis is not None and file.get_total_inverses(unit_basis) == 0:
-        file.remove(unit_basis)
+    if unit_basis_id:
+        try:
+            unit_basis = file.by_id(unit_basis_id)
+        except RuntimeError:
+            return  # already purged by a remove_cost_value that does it itself
+        if file.get_total_inverses(unit_basis) == 0:
+            file.remove(unit_basis)
 
 
 def remove_all_cost_values(tool, item):
