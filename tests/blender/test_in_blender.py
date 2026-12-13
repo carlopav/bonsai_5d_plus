@@ -93,6 +93,12 @@ def test_bonsai_and_addon_are_enabled():
     assert hasattr(bpy.context.scene, "bonsai5d_cost_editor")
 
 
+def test_addon_is_the_working_tree():
+    """run.py swaps in src/: an installed copy may be out of date."""
+    src = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "src")
+    assert os.path.normcase(sys.modules[ADDON].__file__).startswith(os.path.normcase(src))
+
+
 def test_ifc_operators_get_bonsai_undo():
     """Every operator with `_execute` must really derive from tool.Ifc.Operator:
     the `_IfcOperatorBase` fallback (plain Operator) has no execute()."""
@@ -119,13 +125,7 @@ def test_every_operator_is_registered():
 # Cost tree editing
 # ---------------------------------------------------------------------------
 
-_ROOT_ADD = "Before/After on a top-level item appends the new item at the end of the schedule"
-
-
-@pytest.mark.parametrize("nested", [
-    pytest.param(False, id="root", marks=pytest.mark.xfail(strict=True, reason=_ROOT_ADD)),
-    pytest.param(True, id="nested"),
-])
+@pytest.mark.parametrize("nested", [False, True], ids=["root", "nested"])
 def test_add_after(nested, ifc):
     schedule = _schedule()
     parent = _item(schedule, "P") if nested else schedule
@@ -137,9 +137,6 @@ def test_add_after(nested, ifc):
     assert _siblings(new) == ["A", "B", "?", "C"]
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "_select_and_load only searches the visible tree rows: under a collapsed parent the "
-    "new item has no row, so the tree stays on the parent while the editor edits the new item"))
 def test_new_child_of_a_collapsed_item_is_selected(ifc):
     """After "Add as child" the tree selection should follow the new item, as
     it does for the editor; under a collapsed parent the row doesn't exist."""
@@ -188,10 +185,6 @@ def test_add_cost_item_is_undone_in_one_step(ifc):
     assert len(ifc.by_type("IfcCostItem")) == before
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "ImportXpweCostSchedule is a plain bpy Operator: its tool.Ifc.run calls run "
-    "outside any Bonsai transaction, so Ctrl-Z cannot take the import back "
-    "(only the nested bim.add_cost_value calls get undo steps)"))
 def test_xpwe_import_is_undone(ifc):
     from bonsai_5d_plus.core.exporters import export_cost_schedule_to_xpwe
 

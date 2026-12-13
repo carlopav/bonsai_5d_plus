@@ -4,9 +4,8 @@
 ifc_quantity_type_from_unit), used by the Cost Item Editor's Fixed and Rate
 Analysis unit dropdowns.
 
-These helpers only touch the `file` object via by_type/by_id/create_entity,
-so they're tested here against lightweight duck-typed fakes rather than a
-real ifcopenshell.file (not importable outside Blender's bundled Python)."""
+Lookups are tested against lightweight duck-typed fakes; anything that
+creates units runs on a real ifcopenshell file (the `ifc` fixture)."""
 
 import types
 
@@ -121,11 +120,11 @@ def test_resolve_unit_choice_looks_up_entity_by_id():
     assert cost_tool.resolve_unit_choice(file, "42") is unit
 
 
-def test_resolve_unit_choice_userdefined_creates_a_unit_from_custom_text():
-    file = _FakeFile()
-    unit = cost_tool.resolve_unit_choice(file, "USERDEFINED", "cad")
-    assert unit is not None
+def test_resolve_unit_choice_userdefined_creates_a_unit_from_custom_text(ifc):
+    unit = cost_tool.resolve_unit_choice(ifc, "USERDEFINED", "cad")
+    assert unit.is_a("IfcContextDependentUnit")
     assert unit.Name == "cad"
+    assert cost_tool.resolve_unit_choice(ifc, "USERDEFINED", "cad") == unit  # reused
 
 
 def test_resolve_unit_choice_userdefined_blank_text_is_none():
@@ -150,11 +149,10 @@ def test_set_unit_basis_entity_writes_measure_with_unit():
     assert cv.UnitBasis.ValueComponent.wrappedValue == 3.0
 
 
-def test_set_unit_basis_entity_falls_back_to_dimensionless_placeholder():
-    file = _FakeFile()
-    cv = types.SimpleNamespace(UnitBasis=None)
+def test_set_unit_basis_entity_falls_back_to_dimensionless_placeholder(ifc):
+    cv = ifc.create_entity("IfcCostValue")
 
-    ok = cost_tool.set_unit_basis_entity(file, cv, 1.0, None)
+    ok = cost_tool.set_unit_basis_entity(ifc, cv, 1.0, None)
 
     assert ok is True
     assert cv.UnitBasis.UnitComponent.Name == "1"

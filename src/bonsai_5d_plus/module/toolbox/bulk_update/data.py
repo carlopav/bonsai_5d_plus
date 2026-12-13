@@ -42,7 +42,7 @@ def compute_diff(context):
     ordered = []
     to_update = []
 
-    def traverse(cost_item):
+    for cost_item in ifcopenshell.util.cost.get_schedule_cost_items(schedule):
         key = _match_key(cost_item.Name or '', cost_item.Identification or '')
         if key:
             old_value = get_item_unit_price(cost_item)
@@ -68,12 +68,5 @@ def compute_diff(context):
             else:
                 entry["status"] = "not_found"
             ordered.append(entry)
-
-        for rel in (cost_item.IsNestedBy or []):
-            for child in rel.RelatedObjects:
-                traverse(child)
-
-    for root_item in ifcopenshell.util.cost.get_root_cost_items(schedule):
-        traverse(root_item)
 
     return {"ordered": ordered, "to_update": to_update}

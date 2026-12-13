@@ -42,7 +42,7 @@ import xml.etree.ElementTree as ET
 from ..formula import split_formula as _split_formula
 from ...tool.cost import get_cost_item_schedule as _schedule_of
 from ...tool.cost import get_rate_controller as _rate_controller
-from ...tool.cost import read_epu_cost_values
+from ...tool.cost import read_epu_cost_values, get_cost_item_children
 
 
 # ---------------------------------------------------------------------------
@@ -64,13 +64,7 @@ def _num(v, places=6):
 # IFC reading helpers (ifcopenshell only — no bpy)
 # ---------------------------------------------------------------------------
 
-def _children(item):
-    return [
-        o
-        for rel in (item.IsNestedBy or [])
-        for o in (rel.RelatedObjects or [])
-        if o.is_a("IfcCostItem")
-    ]
+_children = get_cost_item_children
 
 
 def _is_chapter(item):

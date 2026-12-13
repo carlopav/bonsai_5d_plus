@@ -73,17 +73,16 @@ def test_unlink_from_rate_keeps_price_and_analysis_marker(scenario, ifc, fake_to
     assert bonsai_oracle.item_view(item)["total"] == pytest.approx(total_before)
 
 
-@pytest.mark.parametrize("scenario", [
-    pytest.param(s, marks=_xfail_if(
-        True, "cost.copy_cost_item deep-copies the cost values *with* their units "
-              "(copy_deep without exclude): every duplicated rate adds unit entities"))
-    for s in LINKED
-])
+@pytest.mark.parametrize("scenario", LINKED)
 def test_duplicate_and_relink_rate_does_not_duplicate_units(scenario, ifc, fake_tool):
+    """Upstream cost.copy_cost_item deep-copies the values with their units;
+    duplicate_and_relink_rate re-copies them sharing the units."""
     item = fx.SCENARIOS[scenario](fake_tool)
+    old_rate = tc.get_rate_controller(item)
     units_before = _unit_count(ifc)
-    tc.duplicate_and_relink_rate(fake_tool, item)
+    new_rate = tc.duplicate_and_relink_rate(fake_tool, item)
     assert _unit_count(ifc) == units_before
+    assert fingerprint.diff(fingerprint.values(old_rate), fingerprint.values(new_rate)) == []
 
 
 @pytest.mark.parametrize("scenario", LINKED)
@@ -101,10 +100,6 @@ def test_duplicate_and_relink_rate_keeps_the_price(scenario, ifc, fake_tool):
     assert bonsai_oracle.item_view(item)["total"] == pytest.approx(total_before)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "cost.copy_cost_item copies every inverse relation of the rate, including the "
-    "IfcRelAssignsToControl to its CME items: the other items priced from the rate "
-    "end up controlled by both the original and the copy"))
 def test_duplicate_and_relink_rate_leaves_other_dependents_alone(ifc, fake_tool):
     """Only the item being made unique moves to the copy; other CME items
     priced from the same rate stay on the original, with a single link each."""
@@ -221,10 +216,6 @@ def test_tender_copy_without_discount_leaves_leaf_prices_empty(ifc, fake_tool):
 # Bulk update vs. a fresh import
 # ---------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Bulk Update writes its own layout (an ADD summary with an uncategorised "
-    "remainder + Labor only, no UnitBasis), not write_epu_cost_values': the "
-    "Material/Equipment/Safety incidences and the unit are lost"))
 def test_bulk_update_writes_the_same_structure_as_the_importer(ifc, fake_tool, monkeypatch):
     rate = {"value": 110.0, "labor": 33.0, "equipment": 0.0, "materials": 66.0, "safety": 11.0,
             "unit": "mq"}

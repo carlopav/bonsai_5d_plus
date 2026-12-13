@@ -138,11 +138,7 @@ _APPLY_OPERATOR = {
     "SUM": ed_op.CV_OT_ApplySum,
 }
 
-_IDEMPOTENCE_KNOWN = {
-    "unit_basis_10": (
-        "Fixed mode reads the value but not the UnitBasis quantity, and writes "
-        "UnitBasis 1 back: a price per 10 m becomes a price per m"),
-}
+_IDEMPOTENCE_KNOWN = {}
 
 
 @pytest.mark.parametrize("scenario", [
@@ -208,9 +204,6 @@ def test_start_draft_starts_without_safety(ifc, fake_tool):
     assert (ed.rate_analysis_overhead_pct, ed.rate_analysis_profit_pct) == (15.0, 10.0)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Clear Analysis (trash icon on an applied analysis) resets overhead, profit and "
-    "rounding but not rate_analysis_safety_pct"))
 def test_clear_all_resets_safety(ifc, fake_tool):
     item = fx.scenario_rate_analysis_linked(fake_tool)
     context, ed = _load(tc.get_rate_controller(item))
@@ -244,14 +237,7 @@ def _add_relative(schedule, active, position):
     return context.scene.bonsai5d_cost_editor.rate_analysis_target_ifc_id
 
 
-_ROOT_ADD = ("_find_parent_and_index only looks at IfcRelNests: for a root item it finds "
-             "no parent, so Before/After appends the new item at the end of the schedule")
-
-
-@pytest.mark.parametrize("nested", [
-    pytest.param(False, id="root", marks=pytest.mark.xfail(strict=True, reason=_ROOT_ADD)),
-    pytest.param(True, id="nested"),
-])
+@pytest.mark.parametrize("nested", [False, True], ids=["root", "nested"])
 @pytest.mark.parametrize("position, expected", [("BEFORE", "A?BC"), ("AFTER", "AB?C")])
 def test_add_cost_item_before_after(nested, position, expected, ifc, fake_tool):
     schedule, (a, b, c) = _schedule_with(fake_tool, nested)

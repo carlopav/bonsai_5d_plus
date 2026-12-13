@@ -333,6 +333,7 @@ def _draw_cost_value_fixed(layout, context):
     total = sum(c.unit_price for c in comps)
     row = layout.row(align=True)
     row.label(text=f"Total: {total:.2f}")
+    row.prop(ed, "cost_value_fixed_unit_basis", text="per")
     row.prop(ed, "cost_value_fixed_unit", text="")
     if ed.cost_value_fixed_unit == 'USERDEFINED':
         row.prop(ed, "cost_value_fixed_unit_custom", text="")

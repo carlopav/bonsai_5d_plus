@@ -8,6 +8,8 @@ import time as _time
 from ...tool.cost import (
     PRICED_BOQ_TYPES,
     copy_cost_values,
+    get_cost_item_children,
+    get_schedule_leaf_items,
     get_item_quantity,
     get_item_quantity_unit,
     get_item_unit_price,
@@ -62,24 +64,13 @@ def _get_quantity(cost_item):
     return unit, 1.0 if qty is None else float(qty)
 
 
-def _iter_leaves(schedule):
-    """Yield leaf IfcCostItem objects."""
-    import ifcopenshell.util.cost
-
-    def _walk(item):
-        children = [c for rel in (item.IsNestedBy or []) for c in rel.RelatedObjects]
-        if not children:
-            yield item
-        for ch in children:
-            yield from _walk(ch)
-
-    for root in ifcopenshell.util.cost.get_root_cost_items(schedule):
-        yield from _walk(root)
+_iter_leaves = get_schedule_leaf_items
 
 
 def _copy_items(tool_module, source_schedule, target_schedule,
                 discount_pct=0.0, safety_item_id="NONE"):
     import ifcopenshell.util.cost
+    import ifcopenshell.util.element
     ifc = tool_module.Ifc.get()
     factor = 1.0 - discount_pct / 100.0
     exclude_id = safety_item_id if safety_item_id != "NONE" else ""
@@ -98,14 +89,11 @@ def _copy_items(tool_module, source_schedule, target_schedule,
         if attrs:
             tool_module.Ifc.run("cost.edit_cost_item", cost_item=dst, attributes=attrs)
 
-        quantities = []
-        for q in (src.CostQuantities or []):
-            info = {k: v for k, v in q.get_info().items() if k not in ("id", "type")}
-            quantities.append(ifc.create_entity(q.is_a(), **info))
+        quantities = [ifcopenshell.util.element.copy(ifc, q) for q in (src.CostQuantities or [])]
         if quantities:
             dst.CostQuantities = quantities
 
-        children = [c for rel in (src.IsNestedBy or []) for c in rel.RelatedObjects]
+        children = get_cost_item_children(src)
         is_leaf = not children
 
         if exclude_id.startswith("#"):
@@ -187,18 +175,13 @@ def _safety_item_enum(self, context):
         items = [_default[0]]
         schedule = file.by_id(int(sid))
 
-        def _walk(item):
-            children = [c for rel in (item.IsNestedBy or []) for c in rel.RelatedObjects]
-            if children:
-                ident = item.Identification or ""
-                enum_id = ident if ident else f"#{item.id()}"
-                label = f"[{ident}]  {item.Name or ''}" if ident else (item.Name or f"#{item.id()}")
-                items.append((enum_id, label, ""))
-            for ch in children:
-                _walk(ch)
-
-        for root in ifcopenshell.util.cost.get_root_cost_items(schedule):
-            _walk(root)
+        for item in ifcopenshell.util.cost.get_schedule_cost_items(schedule):
+            if not get_cost_item_children(item):
+                continue
+            ident = item.Identification or ""
+            enum_id = ident if ident else f"#{item.id()}"
+            label = f"[{ident}]  {item.Name or ''}" if ident else (item.Name or f"#{item.id()}")
+            items.append((enum_id, label, ""))
         _safety_enum_cache[sid] = items
         return items
     except Exception:

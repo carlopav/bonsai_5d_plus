@@ -5,7 +5,7 @@
 
 import bpy
 from . import data as _data
-from ....tool.cost import refresh_cost_ui, remove_all_cost_values, resync_rate_values
+from ....tool.cost import refresh_cost_ui, remove_all_cost_values, write_parsed_rate
 
 try:
     from bonsai import tool as _bonsai_tool
@@ -83,27 +83,9 @@ class BulkUpdateCostSchedule(*_IfcOperatorBase):
             rate = entry["rate"]
 
             remove_all_cost_values(tool, ifc_item)
-
-            cost_value = tool.Ifc.run("cost.add_cost_value", parent=ifc_item)
-
-            if float(rate["labor"]) != 0.0:
-                tool.Ifc.run("cost.edit_cost_value", cost_value=cost_value, attributes={
-                    "AppliedValue": rate["value"],
-                    "ArithmeticOperator": "ADD",
-                })
-                sub1 = tool.Ifc.run("cost.add_cost_value", parent=cost_value)
-                sub2 = tool.Ifc.run("cost.add_cost_value", parent=cost_value)
-                tool.Ifc.run("cost.edit_cost_value", cost_value=sub1,
-                    attributes={"AppliedValue": rate["value"] - rate["labor"]})
-                tool.Ifc.run("cost.edit_cost_value", cost_value=sub2,
-                    attributes={"Category": "Labor", "AppliedValue": rate["labor"]})
-            else:
-                tool.Ifc.run("cost.edit_cost_value", cost_value=cost_value,
-                    attributes={"AppliedValue": rate["value"]})
-
-            # If this item is a rate controlling CME items, keep them in sync
-            # (the rewrite above replaced the shared cost-value entities).
-            resync_rate_values(tool, ifc_item)
+            # Same layout as the importer; also re-shares the new values with
+            # any CME items this rate controls.
+            write_parsed_rate(tool.Ifc.get(), tool, ifc_item, rate)
             count += 1
 
         refresh_cost_ui(tool)

@@ -19,7 +19,7 @@
 """IfcCostSchedule importer (re-import an existing schedule as a rate list)."""
 
 from .base import PriceListParser
-from ...tool.cost import ifc_unit_to_str, read_epu_cost_values
+from ...tool.cost import get_cost_item_children, ifc_unit_to_str, read_epu_cost_values
 
 
 class ParserIfcCostSchedule(PriceListParser):
@@ -47,7 +47,8 @@ class ParserIfcCostSchedule(PriceListParser):
 
         def traverse(cost_item, level, parent_indices):
             nonlocal index
-            has_children = bool(cost_item.IsNestedBy)
+            children = get_cost_item_children(cost_item)
+            has_children = bool(children)
             value, incidences, unit_entity = read_epu_cost_values(cost_item)
             unit = ifc_unit_to_str(unit_entity)
             if not incidences["labor"]:
@@ -67,9 +68,8 @@ class ParserIfcCostSchedule(PriceListParser):
             })
             current_index = index
             index += 1
-            for rel in (cost_item.IsNestedBy or []):
-                for child in rel.RelatedObjects:
-                    traverse(child, level + 1, parent_indices + [current_index])
+            for child in children:
+                traverse(child, level + 1, parent_indices + [current_index])
 
         for root_item in root_items:
             traverse(root_item, 0, [])

@@ -9,7 +9,7 @@ import ifcopenshell.api.classification
 import ifcopenshell.util.classification
 import ifcopenshell.util.cost
 
-from ...tool.cost import get_item_total
+from ...tool.cost import get_cost_item_children, get_item_total
 
 _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 _CLASSIFICATIONS_DIR = os.path.normpath(
@@ -232,7 +232,7 @@ def _set_code(file, cost_item, ifc_name, code, code_names):
 def _collect_totals(cost_item, inherited_code, ifc_name, accumulator):
     """Traverse propagating classification code downward; only leaf values counted."""
     code = _get_code(cost_item, ifc_name) or inherited_code
-    children = [c for rel in (cost_item.IsNestedBy or []) for c in rel.RelatedObjects]
+    children = get_cost_item_children(cost_item)
     if not children:
         key = code or "__none__"
         accumulator[key] = accumulator.get(key, 0.0) + get_item_total(cost_item)

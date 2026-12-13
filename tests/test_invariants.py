@@ -154,21 +154,24 @@ def _unit_table_cases():
         yield unit_str, ifc_class, expected
 
 
-_MISMATCHED_UNITS = {"mq/cm", "l", "dmc", "cmc", "ton", "100 kg"}
-
-
 @pytest.mark.parametrize("unit_str, ifc_class, expected", [
-    pytest.param(u, c, e, id=u, marks=[pytest.mark.xfail(strict=True, reason=(
-        f"_UNIT_TO_IFC_QUANTITY types '{u}' as {c}, but get_or_create_unit_entity has no "
-        f"descriptor for it and creates a USERDEFINED unit — an invalid quantity in IFC"))]
-        if u in _MISMATCHED_UNITS else [])
-    for u, c, e in _unit_table_cases()
+    pytest.param(u, c, e, id=u) for u, c, e in _unit_table_cases()
 ])
 def test_importer_quantity_class_matches_its_unit(unit_str, ifc_class, expected, ifc):
     """build_cme_schedule types each quantity with ifc_quantity_type(unit) and
-    stamps get_or_create_unit_entity(unit) on it: the two must agree."""
+    stamps get_or_create_quantity_unit(unit) on it: the two must agree."""
     assert tc.ifc_quantity_type(unit_str)[0] == ifc_class
-    assert tc.get_or_create_unit_entity(ifc, unit_str).UnitType == expected
+    assert tc.get_or_create_quantity_unit(ifc, unit_str).UnitType == expected
+
+
+@pytest.mark.parametrize("unit_str, factor", [("l", 0.001), ("dmc", 0.001), ("cmc", 1e-6),
+                                              ("100 kg", 100.0), ("q", 100.0)])
+def test_conversion_units_convert_correctly(unit_str, factor, ifc):
+    import ifcopenshell.util.unit as unit_util
+
+    unit = tc.get_or_create_unit_entity(ifc, unit_str)
+    assert unit_util.get_full_unit_name(unit) and unit.ConversionFactor.ValueComponent.wrappedValue == factor
+    assert tc.get_or_create_unit_entity(ifc, unit_str) == unit  # reused, not duplicated
 
 
 # ---------------------------------------------------------------------------
@@ -189,10 +192,10 @@ def test_checker_detects_duplicate_units(ifc, fake_tool):
 
 def test_checker_detects_multiple_controllers_and_unshared_values(ifc, fake_tool):
     item = fx.scenario_epu_flat_linked(fake_tool)
-    other = fx.add_item(fake_tool, item.Nests[0].RelatingObject, "A.01", "Screed 2")
-    fx.link_to_rate(fake_tool, other, tc.get_rate_controller(item))
-    tc.duplicate_and_relink_rate(fake_tool, item)   # see test_copy_roundtrip
-    tc.detach_shared_cost_values(fake_tool, other)
+    rate = tc.get_rate_controller(item)
+    second_rate = fx.add_item(fake_tool, tc.get_cost_item_schedule(rate), "R2", "Another rate")
+    fake_tool.Ifc.run("control.assign_control", relating_control=second_rate, related_objects=[item])
+    tc.detach_shared_cost_values(fake_tool, item)
     codes = _codes(inv.check(ifc), "error")
     assert "multiple-controllers" in codes and "linked-not-shared" in codes
 

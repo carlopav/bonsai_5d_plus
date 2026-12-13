@@ -160,6 +160,13 @@ class CostItemEditorProps(bpy.types.PropertyGroup):
         description="Custom unit string, used when Unit is set to Custom…",
         default="",
     )
+    cost_value_fixed_unit_basis: bpy.props.FloatProperty(
+        name="Per",
+        description="Quantity of the unit the price refers to (e.g. 100 for a price per 100 kg); "
+                    "written as the cost values' UnitBasis",
+        default=1.0,
+        min=0.0,
+    )
     cost_value_fixed_unit_mixed: bpy.props.BoolProperty(
         name="Mixed Units on Load",
         description="The loaded cost values had different units — unified to one on load, review before applying",

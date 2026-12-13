@@ -1127,22 +1127,14 @@ class ExportAllRateAnalysisToPdfOperator(bpy.types.Operator):
         schedule_id = context.scene.BIMCostProperties.active_cost_schedule_id
         schedule = ifc.by_id(int(schedule_id))
 
-        ra_items = []
+        import ifcopenshell.util.cost
 
-        def _collect(item):
+        ra_items = []
+        for item in ifcopenshell.util.cost.get_schedule_cost_items(schedule):
             if has_rate_analysis(item):
                 data = read_rate_analysis_from_ifc(ifc, item)
                 if data:
                     ra_items.append(data)
-            for rel in (item.IsNestedBy or []):
-                for child in (rel.RelatedObjects or []):
-                    if child.is_a("IfcCostItem"):
-                        _collect(child)
-
-        for rel in (schedule.Controls or []):
-            for obj in (rel.RelatedObjects or []):
-                if obj.is_a("IfcCostItem"):
-                    _collect(obj)
 
         if not ra_items:
             self.report({"WARNING"}, "No rate analysis items found in the active schedule.")

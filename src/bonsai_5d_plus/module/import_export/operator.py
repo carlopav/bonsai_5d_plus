@@ -12,9 +12,18 @@ from ...core.parsers import ParserXpwe, PriceListParser
 from ...core.exporters import export_cost_schedule_to_xpwe
 from ...tool.cost import build_schedule_from_xpwe, build_cme_schedule
 
+try:
+    from bonsai import tool as _bonsai_tool
+    _IfcOperatorBase = (_bonsai_tool.Ifc.Operator, bpy.types.Operator)
+    del _bonsai_tool
+except Exception:
+    _IfcOperatorBase = (bpy.types.Operator,)
 
-class ImportXpweCostSchedule(bpy.types.Operator, ImportHelper):
-    """Import an XPWE file as a new IFC cost schedule (Elenco Prezzi → IfcCostSchedule)."""
+
+class ImportXpweCostSchedule(*_IfcOperatorBase, ImportHelper):
+    """Import an XPWE file as a new IFC cost schedule (Elenco Prezzi → IfcCostSchedule).
+
+    A Bonsai IFC operator (_execute): the whole import is one undo step."""
 
     bl_idname = "bonsai5d.import_xpwe_cost_schedule"
     bl_label = "Import XPWE"
@@ -45,7 +54,7 @@ class ImportXpweCostSchedule(bpy.types.Operator, ImportHelper):
         except Exception:
             return False
 
-    def execute(self, context):
+    def _execute(self, context):
         xml_content = PriceListParser.get_xml_content(self.filepath)
         parser = ParserXpwe()
         parser.parse_items(xml_content)

@@ -25,6 +25,8 @@ from ...tool.cost import (
     duplicate_and_relink_rate,
     is_summary_cost_item,
     move_cost_item,
+    get_cost_item_parent,
+    place_cost_item_next_to,
     build_cost_value_ref,
     parse_cost_value_ref,
 )
@@ -543,6 +545,30 @@ def _load_quantities(context, cost_item=None):
             row.qty_nr = stored_value
 
 
+def _reset_analysis_draft(ed, overhead_pct=0.0, profit_pct=0.0, reset_unit=False):
+    """Empty the rate-analysis draft: no components, no safety, no rounding,
+    the given overhead/profit. Shared by load, Clear Analysis and Start Draft."""
+    ed.rate_analysis_components.clear()
+    ed.rate_analysis_active_index = 0
+    ed.rate_analysis_safety_pct = 0.0
+    ed.rate_analysis_overhead_pct = overhead_pct
+    ed.rate_analysis_profit_pct = profit_pct
+    ed.rate_analysis_rounding = 0.0
+    if reset_unit:
+        ed.rate_analysis_unit = 'NONE'
+        ed.rate_analysis_unit_custom = ""
+
+
+def _reset_fixed_draft(ed):
+    """Empty the Fixed draft: no values, no unit, a price per 1 unit."""
+    ed.cost_value_fixed_components.clear()
+    ed.cost_value_fixed_active_index = 0
+    ed.cost_value_fixed_unit = 'NONE'
+    ed.cost_value_fixed_unit_custom = ""
+    ed.cost_value_fixed_unit_basis = 1.0
+    ed.cost_value_fixed_unit_mixed = False
+
+
 def _load_cost_item(context, item_id=None):
     from bonsai import tool
 
@@ -552,19 +578,8 @@ def _load_cost_item(context, item_id=None):
     cost_item = file.by_id(item_id)
     ed = context.scene.bonsai5d_cost_editor
 
-    ed.rate_analysis_components.clear()
-    ed.rate_analysis_active_index = 0
-    ed.rate_analysis_safety_pct = 0.0
-    ed.rate_analysis_overhead_pct = 0.0
-    ed.rate_analysis_profit_pct = 0.0
-    ed.rate_analysis_rounding = 0.0
-    ed.rate_analysis_unit = 'NONE'
-    ed.rate_analysis_unit_custom = ""
-    ed.cost_value_fixed_components.clear()
-    ed.cost_value_fixed_active_index = 0
-    ed.cost_value_fixed_unit = 'NONE'
-    ed.cost_value_fixed_unit_custom = ""
-    ed.cost_value_fixed_unit_mixed = False
+    _reset_analysis_draft(ed, reset_unit=True)
+    _reset_fixed_draft(ed)
     ed.rate_analysis_drafting = False
     ed.cost_value_fixed_drafting = False
     ed.rate_analysis_target_ifc_id = cost_item.id()
@@ -673,10 +688,13 @@ def _load_cost_item(context, item_id=None):
             v = cv.AppliedValue
             comp.unit_price = float(v.wrappedValue if hasattr(v, "wrappedValue") else v) if v is not None else 0.0
 
-            _, unit_entity = _read_unit_basis_entity(cv)
+            basis_qty, unit_entity = _read_unit_basis_entity(cv)
             unit_value = _unit_enum_value_for(unit_entity)
             if unit_value != 'NONE' and unit_value not in seen_units:
                 seen_units.append(unit_value)
+            if basis_qty:
+                # Bonsai prices the item per the last value's UnitBasis.
+                ed.cost_value_fixed_unit_basis = basis_qty
 
             src_id = _parse_cv_source_id(cv)
             if src_id is not None:
@@ -886,12 +904,7 @@ class RA_OT_ClearAll(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
-        ed = context.scene.bonsai5d_cost_editor
-        ed.rate_analysis_components.clear()
-        ed.rate_analysis_active_index = 0
-        ed.rate_analysis_overhead_pct = 0.0
-        ed.rate_analysis_profit_pct = 0.0
-        ed.rate_analysis_rounding = 0.0
+        _reset_analysis_draft(context.scene.bonsai5d_cost_editor)
         return {'FINISHED'}
 
 
@@ -906,13 +919,7 @@ class RA_OT_StartDraft(bpy.types.Operator):
 
     def execute(self, context):
         ed = context.scene.bonsai5d_cost_editor
-        ed.rate_analysis_components.clear()
-        ed.rate_analysis_active_index = 0
-        ed.rate_analysis_overhead_pct = 15.0
-        ed.rate_analysis_profit_pct = 10.0
-        ed.rate_analysis_rounding = 0.0
-        ed.rate_analysis_unit = 'NONE'
-        ed.rate_analysis_unit_custom = ""
+        _reset_analysis_draft(ed, overhead_pct=15.0, profit_pct=10.0, reset_unit=True)
         ed.rate_analysis_drafting = True
         return {'FINISHED'}
 
@@ -928,11 +935,7 @@ class CV_OT_StartFixedDraft(bpy.types.Operator):
 
     def execute(self, context):
         ed = context.scene.bonsai5d_cost_editor
-        ed.cost_value_fixed_components.clear()
-        ed.cost_value_fixed_active_index = 0
-        ed.cost_value_fixed_unit = 'NONE'
-        ed.cost_value_fixed_unit_custom = ""
-        ed.cost_value_fixed_unit_mixed = False
+        _reset_fixed_draft(ed)
         ed.cost_value_fixed_drafting = True
         return {'FINISHED'}
 
@@ -1269,6 +1272,7 @@ class CV_OT_ApplyFixed(*_IfcOperatorBase):
         remove_all_cost_values(tool, cost_item)
 
         unit_entity = resolve_unit_choice(file, ed.cost_value_fixed_unit, ed.cost_value_fixed_unit_custom)
+        unit_basis = ed.cost_value_fixed_unit_basis or 1.0
 
         for comp in ed.cost_value_fixed_components:
             cv = tool.Ifc.run("cost.add_cost_value", parent=cost_item)
@@ -1277,8 +1281,8 @@ class CV_OT_ApplyFixed(*_IfcOperatorBase):
                 "Category": _TO_IFC.get(comp.category),
                 "AppliedValue": round(comp.unit_price, 2),
             })
-            if unit_entity is not None:
-                set_unit_basis_entity(file, cv, 1.0, unit_entity)
+            if unit_entity is not None or unit_basis != 1.0:
+                set_unit_basis_entity(file, cv, unit_basis, unit_entity)
             if comp.source_ifc_id:
                 cv.Description = _build_cv_ref(comp.source_ifc_id, comp.source_identification)
         _invalidate_custom_units_cache()
@@ -1289,49 +1293,23 @@ class CV_OT_ApplyFixed(*_IfcOperatorBase):
             schedule_propagate_popup(cost_item.id())
 
 
-def _find_parent_and_index(file, props):
-    """Return (parent_cost_item_or_None, active_index_in_parent_or_None)."""
-    try:
-        active_id = props.active_cost_item.ifc_definition_id
-        if not active_id:
-            return None, None
-        active = file.by_id(active_id)
-        for rel in (active.Nests or []):
-            obj = rel.RelatingObject
-            if obj.is_a("IfcCostItem"):
-                for r in (obj.IsNestedBy or []):
-                    siblings = list(r.RelatedObjects)
-                    if active in siblings:
-                        return obj, siblings.index(active)
-                return obj, None
-    except Exception:
-        pass
-    return None, None
-
-
-def _reorder_after_add(parent_item, new_item, insert_index):
-    """Move new_item to insert_index within its parent's RelatedObjects list."""
-    if parent_item is None or insert_index is None:
-        return
-    for r in (parent_item.IsNestedBy or []):
-        siblings = list(r.RelatedObjects)
-        if new_item in siblings:
-            siblings.remove(new_item)
-            siblings.insert(max(0, insert_index), new_item)
-            r.RelatedObjects = siblings
-            return
-
-
 def _select_and_load(context, ifc_id):
-    """Select new item in Bonsai's cost tree and load it in the editor."""
+    """Select new item in Bonsai's cost tree and load it in the editor.
+
+    Bonsai's highlight_cost_item expands the item's ancestors when its row is
+    hidden under a collapsed parent, then selects it."""
     try:
-        props = context.scene.BIMCostProperties
-        for i, item in enumerate(props.cost_items):
-            if getattr(item, 'ifc_definition_id', None) == ifc_id:
-                props.active_cost_item_index = i
-                break
+        from bonsai import tool
+        tool.Cost.highlight_cost_item(tool.Ifc.get().by_id(ifc_id))
     except Exception:
-        pass
+        try:
+            props = context.scene.BIMCostProperties
+            for i, item in enumerate(props.cost_items):
+                if getattr(item, 'ifc_definition_id', None) == ifc_id:
+                    props.active_cost_item_index = i
+                    break
+        except Exception:
+            pass
     _load_cost_item(context, ifc_id)
 
 
@@ -1381,24 +1359,25 @@ class RA_OT_AddCostItem(*_IfcOperatorBase):
         props = context.scene.BIMCostProperties
         schedule = file.by_id(int(props.active_cost_schedule_id))
 
-        if self.position == 'CHILD':
-            try:
-                active_id = props.active_cost_item.ifc_definition_id
-                active = file.by_id(active_id) if active_id else None
-            except Exception:
-                active = None
-            if active:
-                new_item = tool.Ifc.run("cost.add_cost_item", cost_item=active)
-            else:
-                new_item = tool.Ifc.run("cost.add_cost_item", cost_schedule=schedule)
+        try:
+            active_id = props.active_cost_item.ifc_definition_id
+            active = file.by_id(active_id) if active_id else None
+        except Exception:
+            active = None
+
+        if active is None:
+            new_item = tool.Ifc.run("cost.add_cost_item", cost_schedule=schedule)
+        elif self.position == 'CHILD':
+            new_item = tool.Ifc.run("cost.add_cost_item", cost_item=active)
         else:
-            parent_item, active_index = _find_parent_and_index(file, props)
-            if parent_item:
+            # A sibling of the active item: in its parent, or in the schedule
+            # when the active item is a root one.
+            parent_item = get_cost_item_parent(active)
+            if parent_item is not None:
                 new_item = tool.Ifc.run("cost.add_cost_item", cost_item=parent_item)
-                insert_index = active_index if self.position == 'BEFORE' else active_index + 1
-                _reorder_after_add(parent_item, new_item, insert_index)
             else:
                 new_item = tool.Ifc.run("cost.add_cost_item", cost_schedule=schedule)
+            place_cost_item_next_to(new_item, active, after=self.position == 'AFTER')
 
         if self.summary:
             cv = tool.Ifc.run("cost.add_cost_value", parent=new_item)

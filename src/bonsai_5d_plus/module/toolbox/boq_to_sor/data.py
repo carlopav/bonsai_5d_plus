@@ -7,6 +7,7 @@ from ....tool.cost import (
     PRICED_BOQ_TYPES,
     copy_cost_values,
     get_item_unit_price,
+    get_schedule_leaf_items,
     remove_all_cost_values,
 )
 
@@ -36,20 +37,7 @@ def _get_applied_value(cost_item):
     return None if price is None else round(price, 6)
 
 
-def _collect_leaf_items(schedule):
-    import ifcopenshell.util.cost
-    items = []
-
-    def traverse(cost_item):
-        children = [child for rel in (cost_item.IsNestedBy or []) for child in rel.RelatedObjects]
-        if not children:
-            items.append(cost_item)
-        for child in children:
-            traverse(child)
-
-    for root_item in ifcopenshell.util.cost.get_root_cost_items(schedule):
-        traverse(root_item)
-    return items
+_collect_leaf_items = get_schedule_leaf_items
 
 
 def _build_unique_items(all_items):
@@ -88,17 +76,10 @@ def _build_unique_items(all_items):
 
 def _collect_sor_items(schedule):
     import ifcopenshell.util.cost
-    items = []
-
-    def traverse(cost_item):
-        items.append(((cost_item.Identification or "", cost_item.Name or ""), cost_item))
-        for rel in (cost_item.IsNestedBy or []):
-            for child in rel.RelatedObjects:
-                traverse(child)
-
-    for root_item in ifcopenshell.util.cost.get_root_cost_items(schedule):
-        traverse(root_item)
-    return items
+    return [
+        ((item.Identification or "", item.Name or ""), item)
+        for item in ifcopenshell.util.cost.get_schedule_cost_items(schedule)
+    ]
 
 
 def _diff_text(a, b, label_a="BoQ", label_b="SoR", ctx=30):

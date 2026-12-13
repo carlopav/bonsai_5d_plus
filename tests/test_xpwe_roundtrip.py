@@ -193,11 +193,8 @@ def test_reimported_file_is_clean(reimported):
     assert inv.errors(issues) == [], inv.format_report(issues)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "build_cme_schedule creates chapter SUM values with bpy.ops.bim.add_cost_value, "
-    "an operator call inside the import (breaks Bonsai's undo grouping); the "
-    "equivalent is tool.Ifc.run('cost.add_cost_value') + edit Category '*'"))
 def test_import_does_not_call_bonsai_operators():
+    """An operator call inside the import would break Bonsai's undo grouping."""
     import inspect
 
     assert "bpy.ops.bim" not in inspect.getsource(tc.build_cme_schedule)

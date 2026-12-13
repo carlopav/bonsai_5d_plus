@@ -49,6 +49,7 @@ _UNIT_TO_SI_DESCRIPTOR = {
     "cm": ("LENGTHUNIT", "METRE",        "CENTI"),
     "kg": ("MASSUNIT",   "GRAM",         "KILO"),
     "t":  ("MASSUNIT",   "GRAM",         "MEGA"),
+    "ton": ("MASSUNIT",  "GRAM",         "MEGA"),
 }
 
 # unit string → (UnitType, canonical_name, factor, SI_base_UnitType, SI_base_Name, SI_base_Prefix)
@@ -68,10 +69,15 @@ _UNIT_TO_CONVERSION_DESCRIPTOR = {
     "cm2": ("AREAUNIT", "SQUARE_CENTIMETRE", 0.0001, "AREAUNIT", "SQUARE_METRE", None),
     "cmq": ("AREAUNIT", "SQUARE_CENTIMETRE", 0.0001, "AREAUNIT", "SQUARE_METRE", None),
     "cm²": ("AREAUNIT", "SQUARE_CENTIMETRE", 0.0001, "AREAUNIT", "SQUARE_METRE", None),
+    # Volume sub-multiples (relative to CUBIC_METRE; same reason as area above)
+    "l":   ("VOLUMEUNIT", "LITRE",            0.001, "VOLUMEUNIT", "CUBIC_METRE", None),
+    "dmc": ("VOLUMEUNIT", "CUBIC_DECIMETRE",  0.001, "VOLUMEUNIT", "CUBIC_METRE", None),
+    "cmc": ("VOLUMEUNIT", "CUBIC_CENTIMETRE", 1e-6,  "VOLUMEUNIT", "CUBIC_METRE", None),
     # Mass: 1 quintal = 100 kg
     "q":        ("MASSUNIT", "QUINTAL", 100.0, "MASSUNIT", "GRAM", "KILO"),
     "quintale": ("MASSUNIT", "QUINTAL", 100.0, "MASSUNIT", "GRAM", "KILO"),
     "quintali": ("MASSUNIT", "QUINTAL", 100.0, "MASSUNIT", "GRAM", "KILO"),
+    "100 kg":   ("MASSUNIT", "QUINTAL", 100.0, "MASSUNIT", "GRAM", "KILO"),
 }
 
 # UnitType → IfcDimensionalExponents tuple
@@ -121,10 +127,11 @@ def _get_or_create_si_unit(file, unit_type, si_name, prefix):
     found = _find_si_unit(file, unit_type, si_name, prefix)
     if found:
         return found
-    attrs = {"UnitType": unit_type, "Name": si_name}
-    if prefix:
-        attrs["Prefix"] = prefix
-    return file.create_entity("IfcSIUnit", **attrs)
+    import ifcopenshell.api.unit
+    import ifcopenshell.util.unit
+    # The unit type alone names an SI unit (AREAUNIT -> SQUARE_METRE, ...).
+    assert ifcopenshell.util.unit.si_type_names.get(unit_type) == si_name, (unit_type, si_name)
+    return ifcopenshell.api.unit.add_si_unit(file, unit_type=unit_type, prefix=prefix)
 
 
 def _make_dimensional_exponents(file, unit_type):
@@ -171,18 +178,8 @@ def get_or_create_unit_entity(file, unit_str):
             if (u.Name or "").lower().strip() == key:
                 return u
 
-    dims = file.create_entity(
-        "IfcDimensionalExponents",
-        LengthExponent=0, MassExponent=0, TimeExponent=0,
-        ElectricCurrentExponent=0, ThermodynamicTemperatureExponent=0,
-        AmountOfSubstanceExponent=0, LuminousIntensityExponent=0,
-    )
-    return file.create_entity(
-        "IfcContextDependentUnit",
-        Dimensions=dims,
-        UnitType="USERDEFINED",
-        Name=unit_str,
-    )
+    import ifcopenshell.api.unit
+    return ifcopenshell.api.unit.add_context_dependent_unit(file, unit_type="USERDEFINED", name=unit_str)
 
 
 def set_unit_basis(file, cv, qty, unit_str):
@@ -359,6 +356,18 @@ def ifc_quantity_type(unit_str):
     return _UNIT_TO_IFC_QUANTITY.get((unit_str or "").lower().strip(), ("IfcQuantityCount", "CountValue"))
 
 
+# Compound price units whose quantity is measured in a simpler unit: in
+# "mq/cm" (per m² per cm of thickness) the "/cm" belongs to the price only.
+_QUANTITY_UNIT_OF = {"mq/cm": "mq"}
+
+
+def get_or_create_quantity_unit(file, unit_str):
+    """The unit entity for the quantities of an item priced in unit_str; agrees
+    with ifc_quantity_type(unit_str)."""
+    key = (unit_str or "").lower().strip()
+    return get_or_create_unit_entity(file, _QUANTITY_UNIT_OF.get(key, unit_str))
+
+
 # Canonical quantity type info — single source of truth shared across modules.
 # Keys are the Blender enum identifiers used in prop.py.
 QTY_TYPE_INFO = {
@@ -390,11 +399,16 @@ _refresh_ui = refresh_cost_ui
 
 def get_cost_item_children(item):
     """Return direct IfcCostItem children of item via IsNestedBy."""
+    import ifcopenshell.util.cost
+    return [obj for obj in ifcopenshell.util.cost.get_nested_cost_items(item) if obj.is_a("IfcCostItem")]
+
+
+def get_schedule_leaf_items(schedule):
+    """Every leaf IfcCostItem of a schedule (no nested items), in tree order."""
+    import ifcopenshell.util.cost
     return [
-        obj
-        for rel in (item.IsNestedBy or [])
-        for obj in (rel.RelatedObjects or [])
-        if obj.is_a("IfcCostItem")
+        item for item in ifcopenshell.util.cost.get_schedule_cost_items(schedule)
+        if not get_cost_item_children(item)
     ]
 
 
@@ -434,6 +448,27 @@ def move_cost_item(item, offset):
         return False
     siblings.pop(index)
     siblings.insert(target, item)
+    rel.RelatedObjects = siblings
+    return True
+
+
+def get_cost_item_parent(item):
+    """The cost item `item` is nested in, or None for a root item."""
+    for rel in (item.Nests or []):
+        if rel.RelatingObject.is_a("IfcCostItem"):
+            return rel.RelatingObject
+    return None
+
+
+def place_cost_item_next_to(item, anchor, after=False):
+    """Move item, a sibling of anchor, to just before (or after) it. Works for
+    root items (the schedule's list) and nested ones (the parent's list).
+    Returns False when the two are not in the same list."""
+    rel, siblings = get_cost_item_siblings(anchor)
+    if rel is None or item not in siblings:
+        return False
+    siblings.remove(item)
+    siblings.insert(siblings.index(anchor) + (1 if after else 0), item)
     rel.RelatedObjects = siblings
     return True
 
@@ -726,12 +761,8 @@ def parse_cost_value_ref(cv):
 
 def get_rate_dependents(rate_item):
     """Cost items controlled by this rate item (via IfcRelAssignsToControl)."""
-    return [
-        obj
-        for rel in (getattr(rate_item, "Controls", None) or [])
-        for obj in (rel.RelatedObjects or [])
-        if obj.is_a("IfcCostItem")
-    ]
+    import ifcopenshell.util.cost
+    return ifcopenshell.util.cost.get_cost_assignments_by_type(rate_item, "IfcCostItem")
 
 
 def _same_cost_values(a, b):
@@ -905,11 +936,31 @@ def duplicate_and_relink_rate(tool, item):
     and relink item to the copy. Returns the new rate item, or None if item
     has no controller.
     """
+    import ifcopenshell.util.element
     from bonsai.core import cost as cost_core
     ctrl = get_rate_controller(item)
     if ctrl is None:
         return None
+    file = tool.Ifc.get()
     new_ctrl = tool.Ifc.run("cost.copy_cost_item", cost_item=ctrl)
+    if isinstance(new_ctrl, list):  # returned when the copied item had children
+        new_ctrl = new_ctrl[0]
+
+    # copy_cost_item copies every relation pointing at the rate, including the
+    # rate's control over its CME items: those stay with the original only.
+    for rel in list(new_ctrl.Controls or []):
+        tool.Ifc.run("control.unassign_control", relating_control=new_ctrl,
+                     related_objects=list(rel.RelatedObjects))
+
+    # It also deep-copies the values *with* their units (copy_deep without
+    # exclude): drop that copy, duplicated units included, and copy them again
+    # sharing the units.
+    duplicated = list(new_ctrl.CostValues or [])
+    new_ctrl.CostValues = None
+    for cv in duplicated:
+        ifcopenshell.util.element.remove_deep2(file, cv)
+    copy_cost_values(tool, ctrl, new_ctrl)
+
     ident = new_ctrl.Identification
     tool.Ifc.run("cost.edit_cost_item", cost_item=new_ctrl,
                   attributes={"Identification": f"{ident}-copy" if ident else ident})
@@ -920,6 +971,19 @@ def duplicate_and_relink_rate(tool, item):
 # ---------------------------------------------------------------------------
 # Cost value writers
 # ---------------------------------------------------------------------------
+
+def write_parsed_rate(file, tool, cost_item, rate):
+    """Write a parsed price-list rate (an XmlRateItem dict: value, unit and the
+    INCIDENCE_FIELDS amounts) as the item's cost values. The single writer for
+    the rate list importer, "Update from rate list" and Bulk Update."""
+    write_epu_cost_values(
+        file, tool, cost_item,
+        total_value=float(rate["value"]),
+        unit=rate.get("unit", ""),
+        incidences=[(category, float(rate.get(field, 0.0) or 0.0))
+                    for category, field in INCIDENCE_FIELDS.items()],
+    )
+
 
 def write_epu_cost_values(file, tool, cost_item, total_value, unit, incidences):
     """Write a prezzario/EPU item's cost as flat, categorised top-level CostValues.
@@ -1015,16 +1079,7 @@ def create_cost_item(file, selected_rate, create_new_item=True, combine_desc=Fal
         "Description": desc,
     })
 
-    write_epu_cost_values(file, tool, cost_item,
-        total_value=float(rate_attrib["value"]),
-        unit=rate_attrib.get("unit", ""),
-        incidences=[
-            ("Labor",     float(rate_attrib["labor"])),
-            ("Equipment", float(rate_attrib["equipment"])),
-            ("Material", float(rate_attrib["materials"])),
-            ("Safety",    float(rate_attrib["safety"])),
-        ],
-    )
+    write_parsed_rate(file, tool, cost_item, rate_attrib)
 
     _refresh_ui(tool)
 
@@ -1090,16 +1145,7 @@ def build_schedule_from_xpwe(parser, schedule_name, report=None, flatten=True):
             })
 
             if not rate["is_parent"]:
-                write_epu_cost_values(file, tool, cost_item,
-                    total_value=float(rate["value"]),
-                    unit=rate.get("unit", ""),
-                    incidences=[
-                        ("Labor",     float(rate["labor"])),
-                        ("Equipment", float(rate["equipment"])),
-                        ("Material", float(rate["materials"])),
-                        ("Safety",    float(rate["safety"])),
-                    ],
-                )
+                write_parsed_rate(file, tool, cost_item, rate)
 
             index_to_ifc[rate["index"]] = cost_item
 
@@ -1167,9 +1213,10 @@ def build_cme_schedule(parser, schedule_name, ep_ifc_map, report=None, import_me
 
             if rate["is_parent"]:
                 # SUM: Bonsai's add_cost_value with cost_type="SUM" sets up
-                # the aggregation so chapter subtotals are visible in the UI
-                import bpy as _bpy
-                _bpy.ops.bim.add_cost_value(parent=cost_item.id(), cost_type="SUM")
+                # the aggregation so chapter subtotals are visible in the UI.
+                # The core function, not Bonsai's operator: an operator call
+                # here would be a separate undo step inside the import.
+                cost_core.add_cost_value(tool.Ifc, tool.Cost, parent=cost_item, cost_type="SUM")
             else:
                 ep_xml_id = rate.get("ep_xml_id", "")
                 cost_rate = ep_ifc_map.get(ep_xml_id)
@@ -1195,7 +1242,7 @@ def build_cme_schedule(parser, schedule_name, ep_ifc_map, report=None, import_me
                 # Stamp the resolved unit entity on each quantity so it stays
                 # self-describing regardless of the project's own units (mirrors
                 # CostValue.UnitBasis, see set_unit_basis_entity above).
-                unit_entity = get_or_create_unit_entity(file, unit) if unit.strip() else None
+                unit_entity = get_or_create_quantity_unit(file, unit) if unit.strip() else None
                 rg_items = rate.get("rg_items") or []
                 if import_measurement_rows and rg_items:
                     new_qtys = []
